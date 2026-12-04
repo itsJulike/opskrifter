@@ -1,0 +1,577 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
+import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
+import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
+import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4CreationTime, VIDEO_EXTENSIONS } from './lib/metadata';
+import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener } from './lib/engine';
+import { ClipCard } from './components/ClipCard';
+import { TrimEditor } from './components/TrimEditor';
+import { ExportPanel, type ExportResult } from './components/ExportPanel';
+
+let idCounter = 0;
+const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
+
+const DEFAULT_SETTINGS: ExportSettings = { shortSide: 720, orientation: 'auto', fps: 30, crf: 23, preset: 'veryfast' };
+
+type Row =
+  | { kind: 'section'; key: string; index: number; clips: Clip[] }
+  | { kind: 'gap'; key: string; ms: number }
+  | { kind: 'clip'; key: string; clip: Clip; position: number };
+
+/** Kør async-opgaver med begrænset samtidighed (for ikke at åbne 100 video-dekodere på én gang). */
+async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      while (queue.length) await fn(queue.shift()!);
+    }),
+  );
+}
+
+export default function App() {
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [thresholdMin, setThresholdMin] = useState(15);
+  const [groupMode, setGroupMode] = useState<GroupMode>('gap');
+  const [datePref, setDatePref] = useState<DatePreference>('auto');
+  const [autoSort, setAutoSort] = useState(true);
+  const [settings, setSettings] = useState<ExportSettings>(DEFAULT_SETTINGS);
+  const [fileDrag, setFileDrag] = useState(false);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; where: 'before' | 'after' } | null>(null);
+  const [importErrors, setImportErrors] = useState<string[]>([]);
+
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [running, setRunning] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [result, setResult] = useState<ExportResult | null>(null);
+  const [log, setLog] = useState<string[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
+
+  // FFmpeg-log samles i små portioner for ikke at re-rendre for hver linje.
+  useEffect(() => {
+    let buffer: string[] = [];
+    let timer = 0;
+    setGlobalLogListener((line) => {
+      buffer.push(line);
+      if (!timer)
+        timer = window.setTimeout(() => {
+          const chunk = buffer;
+          buffer = [];
+          timer = 0;
+          setLog((l) => [...l, ...chunk].slice(-500));
+        }, 250);
+    });
+    return () => setGlobalLogListener(null);
+  }, []);
+
+  // Advar før man lukker fanen og mister sit arbejde.
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (clipsRef.current.length || running) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [running]);
+
+  const updateClip = useCallback((id: string, patch: Partial<Clip>) => {
+    setClips((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  }, []);
+
+  const sortChronologically = useCallback(
+    (list: Clip[]) => [...list].sort((a, b) => clipDate(a, datePref).ms - clipDate(b, datePref).ms),
+    [datePref],
+  );
+
+  // ---------- Import ----------
+  const addFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const all = Array.from(fileList);
+      const files = all.filter(looksLikeVideo);
+      const skipped = all.filter((f) => !looksLikeVideo(f)).map((f) => `${f.name}: ikke en videofil`);
+      const existing = new Set(clipsRef.current.map((c) => `${c.name}|${c.size}|${c.file.lastModified}`));
+      const fresh = files.filter((f) => {
+        const key = `${f.name}|${f.size}|${f.lastModified}`;
+        if (existing.has(key)) {
+          skipped.push(`${f.name}: er allerede indlæst`);
+          return false;
+        }
+        existing.add(key);
+        return true;
+      });
+      setImportErrors(skipped);
+      if (!fresh.length) return;
+
+      // Trin 1 (hurtigt): tidsstempler, så listen kan sorteres med det samme.
+      const newClips: Clip[] = await Promise.all(
+        fresh.map(async (file) => {
+          const dates: Clip['dates'] = { modified: file.lastModified };
+          const meta = await readMp4CreationTime(file);
+          if (meta != null) dates.metadata = meta;
+          const fromName = dateFromFilename(file.name);
+          if (fromName != null) dates.filename = fromName;
+          return {
+            id: newId(),
+            file,
+            url: URL.createObjectURL(file),
+            name: file.name,
+            size: file.size,
+            duration: null,
+            width: null,
+            height: null,
+            dates,
+            thumb: null,
+            status: 'loading',
+            included: true,
+            trimStart: 0,
+            trimEnd: null,
+          } satisfies Clip;
+        }),
+      );
+      setClips((cs) => (autoSort ? sortChronologically([...cs, ...newClips]) : [...cs, ...newClips]));
+      setSelectedId((id) => id ?? newClips[0]?.id ?? null);
+
+      // Trin 2: varighed, opløsning og thumbnail (browser først, ellers FFmpeg).
+      await pool(newClips, 3, async (clip) => {
+        try {
+          const info = await probeInBrowser(clip.url);
+          updateClip(clip.id, { ...info, status: 'ready' });
+        } catch {
+          try {
+            const info = await probeWithFFmpeg(clip.file);
+            const patch: Partial<Clip> = {
+              duration: info.duration,
+              width: info.width,
+              height: info.height,
+              thumb: info.thumb,
+              status: info.duration ? 'no-preview' : 'error',
+              error: info.duration ? undefined : 'Ukendt varighed',
+            };
+            if (info.creationTime != null && clip.dates.metadata == null) {
+              patch.dates = { ...clip.dates, metadata: info.creationTime };
+            }
+            if (patch.status === 'error') patch.included = false;
+            updateClip(clip.id, patch);
+          } catch (err) {
+            updateClip(clip.id, {
+              status: 'error',
+              included: false,
+              error: err instanceof Error ? err.message : 'Filen kunne ikke læses',
+            });
+          }
+        }
+      });
+    },
+    [autoSort, sortChronologically, updateClip],
+  );
+
+  const removeClip = (id: string) => {
+    setClips((cs) => {
+      const c = cs.find((x) => x.id === id);
+      if (c) {
+        URL.revokeObjectURL(c.url);
+        if (c.thumb?.startsWith('blob:')) URL.revokeObjectURL(c.thumb);
+      }
+      const idx = cs.findIndex((x) => x.id === id);
+      const next = cs.filter((x) => x.id !== id);
+      if (selectedId === id) setSelectedId(next[Math.min(idx, next.length - 1)]?.id ?? null);
+      return next;
+    });
+  };
+
+  const clearAll = () => {
+    if (!confirm('Fjern alle klip fra listen?')) return;
+    clips.forEach((c) => {
+      URL.revokeObjectURL(c.url);
+      if (c.thumb?.startsWith('blob:')) URL.revokeObjectURL(c.thumb);
+    });
+    setClips([]);
+    setSelectedId(null);
+  };
+
+  const moveClip = (id: string, delta: number) => {
+    setClips((cs) => {
+      const i = cs.findIndex((c) => c.id === id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= cs.length) return cs;
+      const next = [...cs];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+
+  const moveTo = (id: string, targetId: string, where: 'before' | 'after') => {
+    if (id === targetId) return;
+    setClips((cs) => {
+      const moving = cs.find((c) => c.id === id);
+      if (!moving) return cs;
+      const rest = cs.filter((c) => c.id !== id);
+      let idx = rest.findIndex((c) => c.id === targetId);
+      if (idx < 0) return cs;
+      if (where === 'after') idx++;
+      rest.splice(idx, 0, moving);
+      return rest;
+    });
+  };
+
+  // ---------- Sektioner og tidsgab ----------
+  const thresholdMs = thresholdMin * 60 * 1000;
+  const sections = useMemo(() => {
+    const out: Clip[][] = [];
+    clips.forEach((c, i) => {
+      const prev = clips[i - 1];
+      let split = i === 0;
+      if (prev) {
+        const a = clipDate(prev, datePref).ms;
+        const b = clipDate(c, datePref).ms;
+        if (groupMode === 'gap') split = b - a > thresholdMs;
+        else if (groupMode === 'day') split = !sameDay(a, b);
+      }
+      if (split) out.push([]);
+      out[out.length - 1].push(c);
+    });
+    return out;
+  }, [clips, datePref, groupMode, thresholdMs]);
+
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    let position = 0;
+    sections.forEach((sec, si) => {
+      if (groupMode !== 'none') out.push({ kind: 'section', key: `s${si}-${sec[0].id}`, index: si, clips: sec });
+      sec.forEach((c, ci) => {
+        const prev = ci > 0 ? sec[ci - 1] : si > 0 ? sections[si - 1][sections[si - 1].length - 1] : null;
+        if (prev) {
+          const gap = clipDate(c, datePref).ms - clipDate(prev, datePref).ms;
+          if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
+        }
+        out.push({ kind: 'clip', key: c.id, clip: c, position: ++position });
+      });
+    });
+    return out;
+  }, [sections, groupMode, datePref, thresholdMs]);
+
+  const setIncluded = (ids: Set<string>, included: boolean) =>
+    setClips((cs) => cs.map((c) => (ids.has(c.id) && c.status !== 'error' ? { ...c, included } : c)));
+
+  // ---------- Eksport ----------
+  const runExport = async (subset: Clip[] | null, label: string) => {
+    const list = (subset ?? clips).filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
+    if (!list.length) return;
+    abortRef.current = new AbortController();
+    setRunning(true);
+    setExportError(null);
+    setLog([]);
+    if (result) URL.revokeObjectURL(result.url);
+    setResult(null);
+    try {
+      const blob = await exportVideo({
+        clips: list,
+        settings,
+        onProgress: setProgress,
+        signal: abortRef.current.signal,
+      });
+      const first = clipDate(list[0], datePref).ms;
+      const stamp = new Date(first).toISOString().slice(0, 10);
+      setResult({
+        url: URL.createObjectURL(blob),
+        size: blob.size,
+        fileName: `samlet-${stamp}${subset ? '-sektion' : ''}.mp4`,
+        label,
+        clipCount: list.length,
+      });
+    } catch (err) {
+      setProgress(null);
+      if (!(err instanceof CancelledError)) setExportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
+      abortRef.current = null;
+    }
+  };
+
+  // ---------- Drag-and-drop ----------
+  const isFileDrag = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+
+  const onCardDragOver = (e: DragEvent, id: string) => {
+    if (!dragId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const where = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (dropTarget?.id !== id || dropTarget.where !== where) setDropTarget({ id, where });
+  };
+
+  const selectedIndex = clips.findIndex((c) => c.id === selectedId);
+  const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
+  const includedCount = clips.filter((c) => c.included).length;
+  const anyManualOrder = useMemo(() => {
+    for (let i = 1; i < clips.length; i++)
+      if (clipDate(clips[i], datePref).ms < clipDate(clips[i - 1], datePref).ms) return true;
+    return false;
+  }, [clips, datePref]);
+
+  return (
+    <div
+      className={`app ${fileDrag ? 'file-drag' : ''}`}
+      onDragOver={(e) => {
+        if (isFileDrag(e)) {
+          e.preventDefault();
+          setFileDrag(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target || !e.relatedTarget) setFileDrag(false);
+      }}
+      onDrop={(e) => {
+        if (isFileDrag(e)) {
+          e.preventDefault();
+          setFileDrag(false);
+          void addFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">🎬</span>
+          <div>
+            <h1>Klipsamler</h1>
+            <p className="muted small">Alt foregår lokalt i din browser – intet bliver uploadet.</p>
+          </div>
+        </div>
+        <div className="toolbar">
+          <button className="primary" onClick={() => fileInput.current?.click()}>
+            + Tilføj klip
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`)].join(',')}
+            hidden
+            onChange={(e) => {
+              if (e.target.files) void addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <label>
+            Tidsgab over
+            <input
+              type="number"
+              min={1}
+              max={1440}
+              value={thresholdMin}
+              onChange={(e) => setThresholdMin(Math.max(1, Number(e.target.value) || 1))}
+              className="narrow"
+            />
+            min
+          </label>
+          <div className="chips" role="group" aria-label="Tærskel-forvalg">
+            {[5, 15, 60].map((m) => (
+              <button key={m} className={thresholdMin === m ? 'chip on' : 'chip'} onClick={() => setThresholdMin(m)}>
+                {m < 60 ? `${m} min` : '1 t'}
+              </button>
+            ))}
+          </div>
+          <label>
+            Opdel i
+            <select value={groupMode} onChange={(e) => setGroupMode(e.target.value as GroupMode)}>
+              <option value="gap">Sektioner ved tidsgab</option>
+              <option value="day">Dage</option>
+              <option value="none">Ingen opdeling</option>
+            </select>
+          </label>
+          <label>
+            Tidsstempel
+            <select value={datePref} onChange={(e) => setDatePref(e.target.value as DatePreference)}>
+              <option value="auto">Automatisk</option>
+              <option value="metadata">Videometadata</option>
+              <option value="filename">Filnavn</option>
+              <option value="modified">Fil ændret</option>
+            </select>
+          </label>
+          <button onClick={() => setClips((cs) => sortChronologically(cs))} disabled={clips.length < 2}>
+            ⇅ Sortér kronologisk{anyManualOrder ? ' •' : ''}
+          </button>
+          <label className="check">
+            <input type="checkbox" checked={autoSort} onChange={(e) => setAutoSort(e.target.checked)} /> Sortér ved import
+          </label>
+          {clips.length > 0 && (
+            <button className="link danger" onClick={clearAll} disabled={running}>
+              Ryd alt
+            </button>
+          )}
+        </div>
+      </header>
+
+      {importErrors.length > 0 && (
+        <div className="notice warn banner">
+          <span>
+            {importErrors.length} fil(er) blev sprunget over: {importErrors.slice(0, 4).join(' · ')}
+            {importErrors.length > 4 ? ' …' : ''}
+          </span>
+          <button className="link" onClick={() => setImportErrors([])}>
+            Luk
+          </button>
+        </div>
+      )}
+
+      {clips.length === 0 ? (
+        <main className="empty">
+          <div className="dropzone" onClick={() => fileInput.current?.click()} role="button" tabIndex={0}>
+            <div className="dropzone-icon">⬇</div>
+            <h2>Træk dine videoklip herind</h2>
+            <p>eller klik for at vælge filer (.mp4, .mov m.fl.) – du kan vælge mange på én gang.</p>
+            <ol className="steps muted">
+              <li>Klippene sorteres efter optagelsestid, og pauser markeres.</li>
+              <li>Tjek, sortér, fravælg og trim hvert klip.</li>
+              <li>Saml dem til én MP4 – uden at noget forlader din computer.</li>
+            </ol>
+          </div>
+        </main>
+      ) : (
+        <main className="workspace">
+          <section className="list-col" aria-label="Klip">
+            <div className="list-head">
+              <span>
+                <strong>{clips.length}</strong> klip · <strong>{includedCount}</strong> med ·{' '}
+                {formatDuration(clips.filter((c) => c.included).reduce((a, c) => a + trimmedDuration(c), 0))}
+                {groupMode !== 'none' && ` · ${sections.length} ${sections.length === 1 ? 'sektion' : 'sektioner'}`}
+              </span>
+              <span className="muted small">Træk i kortene eller brug ▲▼ for at ændre rækkefølgen</span>
+            </div>
+            <ul className="clip-list">
+              {rows.map((row) => {
+                if (row.kind === 'section') {
+                  const secClips = row.clips;
+                  const inc = secClips.filter((c) => c.included);
+                  const a = clipDate(secClips[0], datePref).ms;
+                  const b = clipDate(secClips[secClips.length - 1], datePref).ms;
+                  const ids = new Set(secClips.map((c) => c.id));
+                  return (
+                    <li key={row.key} className="section-head">
+                      <div>
+                        <strong>Sektion {row.index + 1}</strong> · {fmtDay(a)}
+                        <div className="muted small">
+                          {fmtTime(a)}
+                          {!sameDay(a, b) ? ` – ${fmtDay(b)} ${fmtTime(b)}` : ` – ${fmtTime(b)}`} · {inc.length}/
+                          {secClips.length} klip med · {formatDuration(inc.reduce((s, c) => s + trimmedDuration(c), 0))}
+                        </div>
+                      </div>
+                      <div className="section-actions">
+                        <button className="link" onClick={() => setIncluded(ids, true)}>
+                          Medtag alle
+                        </button>
+                        <button className="link" onClick={() => setIncluded(ids, false)}>
+                          Fravælg alle
+                        </button>
+                        <button
+                          className="small-btn"
+                          disabled={running || !inc.length || secClips.some((c) => c.status === 'loading')}
+                          onClick={() => void runExport(secClips, `Sektion ${row.index + 1} (${fmtDay(a)})`)}
+                          title="Eksportér kun klippene i denne sektion"
+                        >
+                          Eksportér sektion
+                        </button>
+                      </div>
+                    </li>
+                  );
+                }
+                if (row.kind === 'gap') {
+                  return (
+                    <li key={row.key} className={`gap ${row.ms < 0 ? 'back' : ''}`} aria-label="Tidsgab">
+                      <span>
+                        {row.ms < 0
+                          ? `↺ ${formatGap(row.ms)} tidligere end forrige klip (manuel rækkefølge)`
+                          : `⏱ ${formatGap(row.ms)} pause`}
+                      </span>
+                    </li>
+                  );
+                }
+                const c = row.clip;
+                const idx = clips.indexOf(c);
+                return (
+                  <ClipCard
+                    key={row.key}
+                    clip={c}
+                    position={row.position}
+                    selected={c.id === selectedId}
+                    isFirst={idx === 0}
+                    isLast={idx === clips.length - 1}
+                    datePref={datePref}
+                    dragOver={dropTarget?.id === c.id && dragId !== c.id ? dropTarget.where : null}
+                    onSelect={() => setSelectedId(c.id)}
+                    onToggle={() => updateClip(c.id, { included: !c.included })}
+                    onMove={(d) => moveClip(c.id, d)}
+                    onRemove={() => removeClip(c.id)}
+                    onDragStart={(e) => {
+                      setDragId(c.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', c.id);
+                    }}
+                    onDragOver={(e) => onCardDragOver(e, c.id)}
+                    onDrop={(e) => {
+                      if (!dragId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      moveTo(dragId, c.id, dropTarget?.where ?? 'before');
+                      setDragId(null);
+                      setDropTarget(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setDropTarget(null);
+                    }}
+                  />
+                );
+              })}
+            </ul>
+            <button className="add-more" onClick={() => fileInput.current?.click()}>
+              + Tilføj flere klip (eller træk dem herind)
+            </button>
+          </section>
+
+          <section className="side-col">
+            {selected && (
+              <TrimEditor
+                clip={selected}
+                index={selectedIndex}
+                count={clips.length}
+                datePref={datePref}
+                onChange={(patch) => updateClip(selected.id, patch)}
+                onSelectOffset={(o) => {
+                  const next = clips[selectedIndex + o];
+                  if (next) setSelectedId(next.id);
+                }}
+              />
+            )}
+            <ExportPanel
+              clips={clips}
+              settings={settings}
+              onSettings={setSettings}
+              progress={progress}
+              running={running}
+              error={exportError}
+              result={result}
+              log={log}
+              onExport={() => void runExport(null, 'Hele samlingen')}
+              onCancel={() => abortRef.current?.abort()}
+              onDismissResult={() => {
+                if (result) URL.revokeObjectURL(result.url);
+                setResult(null);
+                setProgress(null);
+              }}
+            />
+          </section>
+        </main>
+      )}
+
+      {fileDrag && (
+        <div className="drop-overlay" aria-hidden>
+          <div>Slip for at tilføje klip</div>
+        </div>
+      )}
+    </div>
+  );
+}
