@@ -391,3 +391,11 @@ body.sheet-open { overflow: hidden; }
   .preview-frame.tall { height: 56vh; }
   .preview-controls button:not(.link) { padding: 10px 16px; }
 }
+
+.section-actions .small-btn.primary { font-weight: 600; }
+@media (max-width: 760px) {
+  .section-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .section-actions .small-btn { padding: 8px 10px; font-size: 13px; justify-content: center; }
+  .section-actions .small-btn.primary { order: -2; }
+  .section-actions .small-btn:not(.primary) { order: -1; }
+}

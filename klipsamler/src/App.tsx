@@ -63,7 +63,8 @@ export default function App() {
   const isTouch = useMediaQuery('(pointer: coarse)');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  /** Åben forhåndsvisning: ids = null betyder hele samlingen, ellers kun de klip (en sektion). */
+  const [preview, setPreview] = useState<{ ids: string[] | null; label: string; sectionIndex?: number } | null>(null);
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
@@ -341,9 +342,15 @@ export default function App() {
     const out: Row[] = [];
     let position = 0;
     sections.forEach((sec, si) => {
+      const pushGap = (c: Clip, prev: Clip) => {
+        const gap = clipDate(c, datePref).ms - clipDate(prev, datePref).ms;
+        if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
+      };
+      // Pausen mellem to sektioner vises før den nye sektions overskrift.
+      if (si > 0) pushGap(sec[0], sections[si - 1][sections[si - 1].length - 1]);
       if (groupMode !== 'none') out.push({ kind: 'section', key: `s${si}-${sec[0].id}`, index: si, clips: sec });
       sec.forEach((c, ci) => {
-        const prev = ci > 0 ? sec[ci - 1] : si > 0 ? sections[si - 1][sections[si - 1].length - 1] : null;
+        const prev = ci > 0 ? sec[ci - 1] : null;
         if (prev) {
           const gap = clipDate(c, datePref).ms - clipDate(prev, datePref).ms;
           if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
@@ -471,10 +478,12 @@ export default function App() {
     window.addEventListener('pointercancel', end);
   };
 
-  const previewClips = useMemo(
-    () => clips.filter((c) => c.included && c.status !== 'error' && c.status !== 'loading'),
-    [clips],
-  );
+  const previewClips = useMemo(() => {
+    const ids = preview?.ids ? new Set(preview.ids) : null;
+    return clips.filter(
+      (c) => c.included && c.status !== 'error' && c.status !== 'loading' && (!ids || ids.has(c.id)),
+    );
+  }, [clips, preview]);
   const previewSize = targetSize(previewClips, settings);
 
   const selectedIndex = clips.findIndex((c) => c.id === selectedId);
@@ -682,6 +691,20 @@ export default function App() {
                         </div>
                       </div>
                       <div className="section-actions">
+                        <button
+                          className="small-btn primary"
+                          disabled={!inc.some((c) => c.status !== 'loading' && c.status !== 'error')}
+                          onClick={() =>
+                            setPreview({
+                              ids: secClips.map((c) => c.id),
+                              label: `Sektion ${row.index + 1} · ${fmtDay(a)}`,
+                              sectionIndex: row.index,
+                            })
+                          }
+                          title="Afspil sektionens klip efter hinanden"
+                        >
+                          ▶ Se sektion
+                        </button>
                         <button className="link" onClick={() => setIncluded(ids, true)}>
                           Medtag alle
                         </button>
@@ -788,7 +811,7 @@ export default function App() {
               result={result}
               log={log}
               onExport={() => void runExport(null, 'Hele samlingen')}
-              onPreview={() => setPreviewOpen(true)}
+              onPreview={() => setPreview({ ids: null, label: 'Hele samlingen' })}
               onCancel={() => abortRef.current?.abort()}
               onDismissResult={() => {
                 if (result) URL.revokeObjectURL(result.url);
@@ -800,14 +823,23 @@ export default function App() {
         </main>
       )}
 
-      {previewOpen && (
+      {preview && (
         <SequencePreview
           clips={previewClips}
+          title={preview.label}
           width={previewSize.w}
           height={previewSize.h}
-          onClose={() => setPreviewOpen(false)}
+          onClose={() => setPreview(null)}
+          exportDisabled={running || clips.some((c) => c.status === 'loading' && (!preview.ids || preview.ids.includes(c.id)))}
+          onExport={() => {
+            const subset = preview.ids ? clips.filter((c) => preview.ids!.includes(c.id)) : null;
+            const label = preview.ids ? preview.label : 'Hele samlingen';
+            setPreview(null);
+            void runExport(subset, label);
+            requestAnimationFrame(() => document.querySelector('.export')?.scrollIntoView({ behavior: 'smooth' }));
+          }}
           onEdit={(id) => {
-            setPreviewOpen(false);
+            setPreview(null);
             setSelectedId(id);
             if (isMobile) setEditorOpen(true);
             else

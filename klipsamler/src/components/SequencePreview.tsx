@@ -9,6 +9,10 @@ interface Props {
   height: number;
   onClose: () => void;
   onEdit: (clipId: string) => void;
+  /** Overskrift, fx "Sektion 3 · tirsdag den 3. august 2021". */
+  title: string;
+  onExport: () => void;
+  exportDisabled: boolean;
 }
 
 interface Item {
@@ -25,7 +29,7 @@ interface Item {
  * Ét <video>-element skifter kilde mellem klippene. Det er nødvendigt på iPhone, hvor
  * Safari kun lader et element, brugeren selv har startet, fortsætte med lyd.
  */
-export function SequencePreview({ clips, width, height, onClose, onEdit }: Props) {
+export function SequencePreview({ clips, width, height, onClose, onEdit, title, onExport, exportDisabled }: Props) {
   const items = useMemo<Item[]>(() => {
     let offset = 0;
     return clips.map((clip) => {
@@ -200,7 +204,7 @@ export function SequencePreview({ clips, width, height, onClose, onEdit }: Props
       <div className="preview-box">
         <header className="preview-head">
           <div>
-            <h2>Forhåndsvisning</h2>
+            <h2>{title}</h2>
             <p className="muted small">
               {items.length} klip · {formatDuration(total)} · {width}×{height}
             </p>
@@ -277,6 +281,9 @@ export function SequencePreview({ clips, width, height, onClose, onEdit }: Props
             ✂ Ret dette klip
           </button>
         </div>
+        <button className="primary big" onClick={onExport} disabled={exportDisabled}>
+          🎬 Eksportér {title.startsWith('Sektion') ? 'denne sektion' : 'video'}
+        </button>
         <p className="muted small preview-note">
           Forhåndsvisningen viser rækkefølge, trimning og format. Der kan være et kort hak mellem klippene her,
           men ikke i den færdige video.
