@@ -11,6 +11,15 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 
 - **Import:** Træk filer ind, eller vælg dem med filvælgeren. Du kan vælge mange på én gang
   (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv` m.fl.). Filer, der ikke er video, og dubletter springes over.
+- **ZIP-import (Snapchats "Download my data"):** Træk ZIP-filerne direkte ind uden at pakke dem ud.
+  Videoerne pakkes ud lokalt i browseren. Overlays, billeder, JSON og HTML ignoreres. Du kan trække
+  flere ZIP-filer ind på én gang (fx `mydata~….zip` og `mydata~…-2.zip`). Store udtræk (ZIP64, over
+  4 GB) understøttes. Snapchat-filnavne indeholder kun datoen (`2023-08-01_b~….mp4`), så klokkeslættet
+  tages fra ZIP-filens tidsstempel for filen, når det ligger på samme dag.
+- **"Set før":** Appen husker lokalt i browseren (localStorage, kun filnavn og størrelse) hvilke klip
+  der er importeret før. Klip fra et nyt udtræk, som du allerede har haft inde, bliver markeret, og
+  du kan fjerne dem fra listen med ét klik, så kun de nye står tilbage. "Glem importhistorik" i
+  værktøjslinjen nulstiller.
 - **Metadata:** Hvert klip viser filnavn, varighed, opløsning, størrelse, tidsstempel og en thumbnail.
 - **Kronologisk sortering:** Optagelsestidspunktet findes i denne rækkefølge:
   1. MP4/MOV-metadata (`creation_time` i `mvhd`-boksen, som læses direkte fra filen)
@@ -102,6 +111,8 @@ klipsamler/
     ├── styles.css            mørkt redigeringstema
     ├── lib/
     │   ├── metadata.ts       mvhd-parser, dato fra filnavn, probe og thumbnail via <video>
+    │   ├── zip.ts            ZIP-læser (central directory, ZIP64, deflate via DecompressionStream)
+    │   ├── history.ts        lokal importhistorik til "set før"
     │   ├── engine.ts         FFmpeg.wasm: kø, WORKERFS-montering, normalisering og concat
     │   └── format.ts         formatering af tid, datoer og størrelser
     └── components/

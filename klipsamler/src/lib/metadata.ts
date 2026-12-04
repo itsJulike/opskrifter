@@ -73,8 +73,12 @@ function plausible(ms: number): boolean {
   return year >= 2005 && ms <= Date.now() + 86400000;
 }
 
-/** Forsøger at finde dato/tid i filnavnet. */
-export function dateFromFilename(name: string): number | null {
+/**
+ * Forsøger at finde dato/tid i filnavnet.
+ * Indeholder navnet kun en dato (som Snapchat-udtræk: "2024-05-12_b~….mp4"), bruges
+ * klokkeslættet fra `sameDayTime` hvis det ligger på samme dag – ellers kl. 12.
+ */
+export function dateFromFilename(name: string, sameDayTime?: number): number | null {
   // 2024-05-12 13.45.10 / 2024-05-12_13-45-10 / 2024-05-12T13:45:10 / 20240512_134510
   const full = name.match(
     /(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])[ _T-]?([01]\d|2[0-3])[-_.:h]?([0-5]\d)[-_.:m]?([0-5]\d)/,
@@ -88,6 +92,9 @@ export function dateFromFilename(name: string): number | null {
   if (dateOnly) {
     const [, y, mo, d] = dateOnly.map(Number);
     const ms = new Date(y, mo - 1, d, 12, 0, 0).getTime();
+    if (sameDayTime != null && new Date(sameDayTime).toDateString() === new Date(ms).toDateString()) {
+      return sameDayTime;
+    }
     if (plausible(ms)) return ms;
   }
   // Unix-tid i millisekunder (13 cifre), fx "video_1715512345678.mp4"

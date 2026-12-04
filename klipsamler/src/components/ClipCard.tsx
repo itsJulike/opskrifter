@@ -81,6 +81,16 @@ export function ClipCard(p: Props) {
         </div>
         <div className="clip-meta muted">
           {clip.width && clip.height ? `${clip.width}×${clip.height}` : '…'} · {formatBytes(clip.size)}
+          {clip.seenBefore && (
+            <span className="badge info" title="Dette klip er importeret i en tidligere session">
+              set før
+            </span>
+          )}
+          {clip.source && (
+            <span className="badge" title={`Pakket ud af ${clip.source}`}>
+              zip
+            </span>
+          )}
           {clip.status === 'no-preview' && <span className="badge">ingen forhåndsvisning</span>}
           {clip.status === 'error' && <span className="badge danger">{clip.error ?? 'fejl'}</span>}
         </div>

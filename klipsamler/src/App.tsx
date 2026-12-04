@@ -3,6 +3,8 @@ import type { DragEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
 import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4CreationTime, VIDEO_EXTENSIONS } from './lib/metadata';
+import { extractVideosFromZip, isZip } from './lib/zip';
+import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener } from './lib/engine';
 import { ClipCard } from './components/ClipCard';
 import { TrimEditor } from './components/TrimEditor';
@@ -40,6 +42,9 @@ export default function App() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; where: 'before' | 'after' } | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importNotes, setImportNotes] = useState<string[]>([]);
+  const [zipStatus, setZipStatus] = useState<string | null>(null);
+  const [seenNotice, setSeenNotice] = useState(0);
 
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [running, setRunning] = useState(false);
@@ -89,9 +94,35 @@ export default function App() {
   // ---------- Import ----------
   const addFiles = useCallback(
     async (fileList: FileList | File[]) => {
-      const all = Array.from(fileList);
+      const dropped = Array.from(fileList);
+      const skipped: string[] = [];
+      const notes: string[] = [];
+      const sourceOf = new Map<File, string>();
+
+      // ZIP-filer (fx Snapchats "Download my data"): pak videoerne ud lokalt.
+      const zips = dropped.filter(isZip);
+      const all = dropped.filter((f) => !isZip(f));
+      for (const zip of zips) {
+        try {
+          setZipStatus(`Læser ${zip.name}…`);
+          const res = await extractVideosFromZip(zip, (done, total) =>
+            setZipStatus(`Pakker videoer ud af ${zip.name}: ${done} af ${total}`),
+          );
+          res.videos.forEach((v) => sourceOf.set(v, zip.name));
+          all.push(...res.videos);
+          skipped.push(...res.errors);
+          notes.push(
+            `${zip.name}: ${res.videos.length} ${res.videos.length === 1 ? 'video' : 'videoer'} fundet` +
+              (res.skippedOther ? `, ${res.skippedOther} andre filer (billeder, overlays, data) ignoreret` : ''),
+          );
+        } catch (err) {
+          skipped.push(`${zip.name}: ${err instanceof Error ? err.message : 'kunne ikke læses'}`);
+        }
+      }
+      setZipStatus(null);
+
       const files = all.filter(looksLikeVideo);
-      const skipped = all.filter((f) => !looksLikeVideo(f)).map((f) => `${f.name}: ikke en videofil`);
+      skipped.push(...all.filter((f) => !looksLikeVideo(f)).map((f) => `${f.name}: ikke en videofil`));
       const existing = new Set(clipsRef.current.map((c) => `${c.name}|${c.size}|${c.file.lastModified}`));
       const fresh = files.filter((f) => {
         const key = `${f.name}|${f.size}|${f.lastModified}`;
@@ -103,6 +134,7 @@ export default function App() {
         return true;
       });
       setImportErrors(skipped);
+      setImportNotes(notes);
       if (!fresh.length) return;
 
       // Trin 1 (hurtigt): tidsstempler, så listen kan sorteres med det samme.
@@ -111,7 +143,7 @@ export default function App() {
           const dates: Clip['dates'] = { modified: file.lastModified };
           const meta = await readMp4CreationTime(file);
           if (meta != null) dates.metadata = meta;
-          const fromName = dateFromFilename(file.name);
+          const fromName = dateFromFilename(file.name, file.lastModified);
           if (fromName != null) dates.filename = fromName;
           return {
             id: newId(),
@@ -128,9 +160,13 @@ export default function App() {
             included: true,
             trimStart: 0,
             trimEnd: null,
+            seenBefore: seenBefore(file.name, file.size),
+            source: sourceOf.get(file),
           } satisfies Clip;
         }),
       );
+      remember(newClips);
+      setSeenNotice(newClips.filter((c) => c.seenBefore).length);
       setClips((cs) => (autoSort ? sortChronologically([...cs, ...newClips]) : [...cs, ...newClips]));
       setSelectedId((id) => id ?? newClips[0]?.id ?? null);
 
@@ -190,6 +226,26 @@ export default function App() {
     });
     setClips([]);
     setSelectedId(null);
+  };
+
+  const removeSeen = () => {
+    setClips((cs) => {
+      cs.filter((c) => c.seenBefore).forEach((c) => {
+        URL.revokeObjectURL(c.url);
+        if (c.thumb?.startsWith('blob:')) URL.revokeObjectURL(c.thumb);
+      });
+      const next = cs.filter((c) => !c.seenBefore);
+      if (!next.some((c) => c.id === selectedId)) setSelectedId(next[0]?.id ?? null);
+      return next;
+    });
+    setSeenNotice(0);
+  };
+
+  const forgetHistory = () => {
+    if (!confirm('Glem hvilke klip der er importeret før? Næste gang regnes alle klip som nye.')) return;
+    forgetAll();
+    setClips((cs) => cs.map((c) => (c.seenBefore ? { ...c, seenBefore: false } : c)));
+    setSeenNotice(0);
   };
 
   const moveClip = (id: string, delta: number) => {
@@ -348,7 +404,7 @@ export default function App() {
             ref={fileInput}
             type="file"
             multiple
-            accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`)].join(',')}
+            accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`), '.zip', 'application/zip'].join(',')}
             hidden
             onChange={(e) => {
               if (e.target.files) void addFiles(e.target.files);
@@ -397,6 +453,9 @@ export default function App() {
           <label className="check">
             <input type="checkbox" checked={autoSort} onChange={(e) => setAutoSort(e.target.checked)} /> Sortér ved import
           </label>
+          <button className="link" onClick={forgetHistory} title="Glem hvilke klip der er importeret i tidligere sessioner">
+            Glem importhistorik
+          </button>
           {clips.length > 0 && (
             <button className="link danger" onClick={clearAll} disabled={running}>
               Ryd alt
@@ -405,6 +464,37 @@ export default function App() {
         </div>
       </header>
 
+      {zipStatus && (
+        <div className="notice banner" role="status">
+          <span>
+            <span className="spinner inline" aria-hidden /> {zipStatus}
+          </span>
+        </div>
+      )}
+      {importNotes.length > 0 && !zipStatus && (
+        <div className="notice banner">
+          <span>📦 {importNotes.join(' · ')}</span>
+          <button className="link" onClick={() => setImportNotes([])}>
+            Luk
+          </button>
+        </div>
+      )}
+      {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
+        <div className="notice info banner">
+          <span>
+            <strong>{seenNotice}</strong> klip er importeret før (markeret med
+            "set før"). Vil du kun se de nye?
+          </span>
+          <span className="banner-actions">
+            <button className="small-btn primary" onClick={removeSeen}>
+              Fjern dem fra listen
+            </button>
+            <button className="link" onClick={() => setSeenNotice(0)}>
+              Behold
+            </button>
+          </span>
+        </div>
+      )}
       {importErrors.length > 0 && (
         <div className="notice warn banner">
           <span>
@@ -423,6 +513,10 @@ export default function App() {
             <div className="dropzone-icon">⬇</div>
             <h2>Træk dine videoklip herind</h2>
             <p>eller klik for at vælge filer (.mp4, .mov m.fl.) – du kan vælge mange på én gang.</p>
+            <p className="muted">
+              📦 Du kan også trække <strong>ZIP-filen fra Snapchats "Download my data"</strong> direkte herind –
+              videoerne pakkes ud lokalt, og klip du har importeret før bliver markeret.
+            </p>
             <ol className="steps muted">
               <li>Klippene sorteres efter optagelsestid, og pauser markeres.</li>
               <li>Tjek, sortér, fravælg og trim hvert klip.</li>
@@ -528,7 +622,7 @@ export default function App() {
               })}
             </ul>
             <button className="add-more" onClick={() => fileInput.current?.click()}>
-              + Tilføj flere klip (eller træk dem herind)
+              + Tilføj flere klip eller ZIP-filer (eller træk dem herind)
             </button>
           </section>
 

@@ -25,6 +25,10 @@ export interface Clip {
   /** Trim i sekunder. trimEnd = null betyder "til slutningen". */
   trimStart: number;
   trimEnd: number | null;
+  /** Importeret i en tidligere session (ifølge den lokale importhistorik). */
+  seenBefore: boolean;
+  /** ZIP-filen klippet kom fra, hvis det kom fra en ZIP. */
+  source?: string;
 }
 
 export type GroupMode = 'none' | 'gap' | 'day';
