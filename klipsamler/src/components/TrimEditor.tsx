@@ -10,10 +10,12 @@ interface Props {
   datePref: DatePreference;
   onChange: (patch: Partial<Clip>) => void;
   onSelectOffset: (offset: number) => void;
+  /** Sat på telefon, hvor editoren vises som et fuldskærmsvindue. */
+  onClose?: () => void;
 }
 
 /** Afspiller + præcis trimning (start/slut) af det valgte klip. */
-export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOffset }: Props) {
+export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOffset, onClose }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const rafRef = useRef<number>(0);
   const [time, setTime] = useState(clip.trimStart);
@@ -136,6 +138,11 @@ export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOff
           <button onClick={() => onSelectOffset(1)} disabled={index === count - 1} title="Næste klip (↓)">
             ›
           </button>
+          {onClose && (
+            <button className="primary sheet-close" onClick={onClose}>
+              Færdig
+            </button>
+          )}
         </div>
       </header>
 
@@ -271,7 +278,7 @@ export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOff
           </dd>
         </div>
       </dl>
-      <p className="hint muted">
+      <p className="hint muted desktop-only">
         Genveje: <kbd>mellemrum</kbd> afspil udsnit · <kbd>I</kbd>/<kbd>O</kbd> sæt start/slut · <kbd>←</kbd>/<kbd>→</kbd>{' '}
         én frame (<kbd>shift</kbd> = 1 sek) · <kbd>↑</kbd>/<kbd>↓</kbd> forrige/næste klip
       </p>

@@ -1,4 +1,4 @@
-import type { DragEvent } from 'react';
+import type { DragEvent, PointerEvent } from 'react';
 import type { Clip, DatePreference } from '../types';
 import { DATE_SOURCE_LABEL, clipDate, fmtDate, fmtTime, formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 
@@ -18,6 +18,9 @@ interface Props {
   onDragOver: (e: DragEvent) => void;
   onDrop: (e: DragEvent) => void;
   onDragEnd: () => void;
+  draggable: boolean;
+  dragging: boolean;
+  onHandlePointerDown: (e: PointerEvent) => void;
 }
 
 export function ClipCard(p: Props) {
@@ -30,6 +33,7 @@ export function ClipCard(p: Props) {
     !clip.included && 'excluded',
     clip.status === 'error' && 'error',
     p.dragOver && `drop-${p.dragOver}`,
+    p.dragging && 'dragging',
   ]
     .filter(Boolean)
     .join(' ');
@@ -37,7 +41,8 @@ export function ClipCard(p: Props) {
   return (
     <li
       className={cls}
-      draggable
+      data-clip-id={clip.id}
+      draggable={p.draggable}
       onDragStart={p.onDragStart}
       onDragOver={p.onDragOver}
       onDrop={p.onDrop}
@@ -45,7 +50,13 @@ export function ClipCard(p: Props) {
       onClick={p.onSelect}
       aria-selected={p.selected}
     >
-      <span className="clip-handle" title="Træk for at flytte" aria-hidden>
+      <span
+        className="clip-handle"
+        title="Træk for at flytte"
+        aria-hidden
+        onPointerDown={p.onHandlePointerDown}
+        onClick={(e) => e.stopPropagation()}
+      >
         ⋮⋮
       </span>
       <span className="clip-pos">{p.position}</span>

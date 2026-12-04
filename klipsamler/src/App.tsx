@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent } from 'react';
+import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
 import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4CreationTime, VIDEO_EXTENSIONS } from './lib/metadata';
@@ -7,6 +7,7 @@ import { extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener } from './lib/engine';
 import { ClipCard } from './components/ClipCard';
+import { keepScreenOn } from './lib/wakelock';
 import { TrimEditor } from './components/TrimEditor';
 import { ExportPanel, type ExportResult } from './components/ExportPanel';
 
@@ -14,6 +15,19 @@ let idCounter = 0;
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
 const DEFAULT_SETTINGS: ExportSettings = { shortSide: 720, orientation: 'auto', fps: 30, crf: 23, preset: 'veryfast' };
+// Telefoner er langsommere: vælg en hurtigere x264-indstilling som udgangspunkt.
+const MOBILE_SETTINGS: ExportSettings = { ...DEFAULT_SETTINGS, preset: 'superfast' };
+
+function useMediaQuery(query: string): boolean {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMatch(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return match;
+}
 
 type Row =
   | { kind: 'section'; key: string; index: number; clips: Clip[] }
@@ -37,11 +51,17 @@ export default function App() {
   const [groupMode, setGroupMode] = useState<GroupMode>('gap');
   const [datePref, setDatePref] = useState<DatePreference>('auto');
   const [autoSort, setAutoSort] = useState(true);
-  const [settings, setSettings] = useState<ExportSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<ExportSettings>(() =>
+    window.matchMedia('(pointer: coarse)').matches ? MOBILE_SETTINGS : DEFAULT_SETTINGS,
+  );
   const [fileDrag, setFileDrag] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; where: 'before' | 'after' } | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const isMobile = useMediaQuery('(max-width: 760px)');
+  const isTouch = useMediaQuery('(pointer: coarse)');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
@@ -72,6 +92,23 @@ export default function App() {
     });
     return () => setGlobalLogListener(null);
   }, []);
+
+  // Luk ⚙-menuen, når man trykker uden for topbaren.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest('.topbar')) setSettingsOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [settingsOpen]);
+
+  // Lås baggrunden, mens trim-vinduet er åbent på telefonen.
+  useEffect(() => {
+    const open = isMobile && editorOpen && !!selectedId;
+    document.body.classList.toggle('sheet-open', open);
+    return () => document.body.classList.remove('sheet-open');
+  }, [isMobile, editorOpen, selectedId]);
 
   // Advar før man lukker fanen og mister sit arbejde.
   useEffect(() => {
@@ -318,6 +355,13 @@ export default function App() {
     if (!list.length) return;
     abortRef.current = new AbortController();
     setRunning(true);
+    const wake = await keepScreenOn();
+    let wentToBackground = false;
+    const onVisibility = () => {
+      if (document.hidden) wentToBackground = true;
+      else void wake.reacquire();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     setExportError(null);
     setLog([]);
     if (result) URL.revokeObjectURL(result.url);
@@ -332,6 +376,7 @@ export default function App() {
       const first = clipDate(list[0], datePref).ms;
       const stamp = new Date(first).toISOString().slice(0, 10);
       setResult({
+        blob,
         url: URL.createObjectURL(blob),
         size: blob.size,
         fileName: `samlet-${stamp}${subset ? '-sektion' : ''}.mp4`,
@@ -340,8 +385,18 @@ export default function App() {
       });
     } catch (err) {
       setProgress(null);
-      if (!(err instanceof CancelledError)) setExportError(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof CancelledError)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setExportError(
+          wentToBackground
+            ? 'Eksporten blev sandsynligvis afbrudt, fordi Safari blev sendt i baggrunden eller skærmen låste. ' +
+                'Start den igen, og bliv på siden til den er færdig.\n\n' + msg
+            : msg,
+        );
+      }
     } finally {
+      document.removeEventListener('visibilitychange', onVisibility);
+      wake.release();
       setRunning(false);
       abortRef.current = null;
     }
@@ -357,6 +412,55 @@ export default function App() {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const where = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
     if (dropTarget?.id !== id || dropTarget.where !== where) setDropTarget({ id, where });
+  };
+
+  // Flyt klip med fingeren: hold på ⋮⋮-håndtaget og træk (HTML5 drag-and-drop virker ikke med touch).
+  const startTouchDrag = (e: ReactPointerEvent, id: string) => {
+    if (e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragId(id);
+    let target: { id: string; where: 'before' | 'after' } | null = null;
+    let x = e.clientX;
+    let y = e.clientY;
+    const find = () => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-clip-id]');
+      const tid = el?.dataset.clipId;
+      if (!el || !tid || tid === id) return;
+      const r = el.getBoundingClientRect();
+      const where = y < r.top + r.height / 2 ? 'before' : 'after';
+      if (target?.id !== tid || target.where !== where) {
+        target = { id: tid, where };
+        setDropTarget(target);
+      }
+    };
+    // Rul automatisk, når fingeren er tæt på kanten af skærmen.
+    let raf = 0;
+    const loop = () => {
+      const edge = 90;
+      if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 6));
+      else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 6));
+      find();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    const move = (ev: PointerEvent) => {
+      x = ev.clientX;
+      y = ev.clientY;
+      ev.preventDefault();
+    };
+    const end = (ev: PointerEvent) => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (ev.type === 'pointerup' && target) moveTo(id, target.id, target.where);
+      setDragId(null);
+      setDropTarget(null);
+    };
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
 
   const selectedIndex = clips.findIndex((c) => c.id === selectedId);
@@ -393,12 +497,20 @@ export default function App() {
           <span className="logo">🎬</span>
           <div>
             <h1>Klipsamler</h1>
-            <p className="muted small">Alt foregår lokalt i din browser – intet bliver uploadet.</p>
+            <p className="muted small tagline">Alt foregår lokalt i din browser – intet bliver uploadet.</p>
           </div>
         </div>
         <div className="toolbar">
           <button className="primary" onClick={() => fileInput.current?.click()}>
-            + Tilføj klip
+            + Tilføj{isMobile ? '' : ' klip'}
+          </button>
+          <button
+            className={`settings-toggle ${settingsOpen ? 'on' : ''}`}
+            onClick={() => setSettingsOpen((o) => !o)}
+            aria-expanded={settingsOpen}
+            aria-label="Indstillinger for sortering og opdeling"
+          >
+            ⚙{anyManualOrder ? ' •' : ''}
           </button>
           <input
             ref={fileInput}
@@ -411,6 +523,7 @@ export default function App() {
               e.target.value = '';
             }}
           />
+          <div className={`settings ${settingsOpen ? 'open' : ''}`}>
           <label>
             Tidsgab over
             <input
@@ -461,6 +574,7 @@ export default function App() {
               Ryd alt
             </button>
           )}
+          </div>
         </div>
       </header>
 
@@ -511,7 +625,7 @@ export default function App() {
         <main className="empty">
           <div className="dropzone" onClick={() => fileInput.current?.click()} role="button" tabIndex={0}>
             <div className="dropzone-icon">⬇</div>
-            <h2>Træk dine videoklip herind</h2>
+            <h2>{isTouch ? 'Tryk for at vælge videoklip' : 'Træk dine videoklip herind'}</h2>
             <p>eller klik for at vælge filer (.mp4, .mov m.fl.) – du kan vælge mange på én gang.</p>
             <p className="muted">
               📦 Du kan også trække <strong>ZIP-filen fra Snapchats "Download my data"</strong> direkte herind –
@@ -595,7 +709,13 @@ export default function App() {
                     isLast={idx === clips.length - 1}
                     datePref={datePref}
                     dragOver={dropTarget?.id === c.id && dragId !== c.id ? dropTarget.where : null}
-                    onSelect={() => setSelectedId(c.id)}
+                    onSelect={() => {
+                      setSelectedId(c.id);
+                      if (isMobile) setEditorOpen(true);
+                    }}
+                    draggable={!isTouch}
+                    dragging={dragId === c.id}
+                    onHandlePointerDown={(e) => startTouchDrag(e, c.id)}
                     onToggle={() => updateClip(c.id, { included: !c.included })}
                     onMove={(d) => moveClip(c.id, d)}
                     onRemove={() => removeClip(c.id)}
@@ -627,8 +747,10 @@ export default function App() {
           </section>
 
           <section className="side-col">
-            {selected && (
+            {selected && (!isMobile || editorOpen) && (
+              <div className={isMobile ? 'sheet' : 'editor-wrap'} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile || undefined}>
               <TrimEditor
+                onClose={isMobile ? () => setEditorOpen(false) : undefined}
                 clip={selected}
                 index={selectedIndex}
                 count={clips.length}
@@ -639,9 +761,11 @@ export default function App() {
                   if (next) setSelectedId(next.id);
                 }}
               />
+              </div>
             )}
             <ExportPanel
               clips={clips}
+              isMobile={isTouch}
               settings={settings}
               onSettings={setSettings}
               progress={progress}

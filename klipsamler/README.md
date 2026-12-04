@@ -48,6 +48,23 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 - **Formater browseren ikke kan afspille** (fx HEVC/H.265-`.mov` i nogle browsere): Her læser FFmpeg
   metadata og laver en thumbnail. Klippet kan stadig trimmes med talfelterne og eksporteres.
 
+## Brug på iPhone
+
+Appen er tilpasset telefonen. Topbaren er kompakt, og indstillingerne ligger bag ⚙. Trimningen
+åbner i et fuldskærmsvindue med store håndtag, og du flytter klip ved at holde på ⋮⋮ og trække.
+Når videoen er færdig, åbner "Gem i Fotos / del" iPhones del-menu, hvor "Gem video" lægger den i
+kamerarullen.
+
+- **Bliv på siden under eksport.** Safari sætter siden på pause, når du skifter app eller låser
+  telefonen, og så stopper eksporten. Appen holder skærmen tændt, mens eksporten kører
+  (kræver iOS 16.4 eller nyere).
+- **Vælg Snapchat-ZIP-filer fra Filer-appen.** Videoer valgt fra Fotos kan iOS finde på at
+  konvertere og give en ny dato, så sorteringen bliver forkert.
+- **Hold samlingerne mindre end på computeren.** Telefonen koder flere gange langsommere og har
+  mindre hukommelse. Eksportér hellere én sektion ad gangen. Standardindstillingen på telefonen er
+  "Meget hurtig".
+- Læg evt. siden på hjemmeskærmen via Del → "Føj til hjemmeskærm".
+
 ## Kom i gang lokalt
 
 Du skal bruge [Node.js](https://nodejs.org) 18 eller nyere (20/22 anbefales).

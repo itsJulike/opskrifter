@@ -126,8 +126,10 @@ export function probeInBrowser(url: string, timeoutMs = 20000): Promise<BrowserP
     let done = false;
     const timer = window.setTimeout(() => finish(new Error('Tidsgrænse overskredet ved læsning af video')), timeoutMs);
 
+    let seekTimer = 0;
     function cleanup() {
       window.clearTimeout(timer);
+      window.clearTimeout(seekTimer);
       video.removeAttribute('src');
       video.load();
     }
@@ -147,6 +149,18 @@ export function probeInBrowser(url: string, timeoutMs = 20000): Promise<BrowserP
       }
       const d = video.duration;
       const target = isFinite(d) ? Math.min(0.5, d * 0.1) : 0.1;
+      // Safari på iPhone henter nogle gange ikke billeder til skjulte videoer. Så bruger vi
+      // metadata uden thumbnail i stedet for at vente forgæves.
+      seekTimer = window.setTimeout(
+        () =>
+          finish(null, {
+            duration: isFinite(video.duration) ? video.duration : 0,
+            width: video.videoWidth,
+            height: video.videoHeight,
+            thumb: null,
+          }),
+        4000,
+      );
       video.currentTime = target;
     };
     video.onseeked = () => {
@@ -170,6 +184,7 @@ export function probeInBrowser(url: string, timeoutMs = 20000): Promise<BrowserP
       });
     };
     video.src = url;
+    video.load(); // nødvendigt på iOS, hvor preload ellers kan blive ignoreret
   });
 }
 

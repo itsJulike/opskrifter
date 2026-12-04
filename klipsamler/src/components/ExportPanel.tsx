@@ -3,6 +3,7 @@ import { formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 import { targetSize } from '../lib/engine';
 
 export interface ExportResult {
+  blob: Blob;
   url: string;
   size: number;
   fileName: string;
@@ -12,6 +13,7 @@ export interface ExportResult {
 
 interface Props {
   clips: Clip[];
+  isMobile: boolean;
   settings: ExportSettings;
   onSettings: (s: ExportSettings) => void;
   progress: ExportProgress | null;
@@ -37,7 +39,18 @@ export function ExportPanel(p: Props) {
   // Groft skøn: x264 i single-threaded wasm koder ca. 15–40 fps ved 720p afhængigt af maskinen.
   const pixelsFactor = (w * h) / (720 * 1280);
   const speedFactor = { ultrafast: 0.5, superfast: 0.65, veryfast: 0.8, faster: 1, medium: 1.6 }[p.settings.preset];
-  const estSeconds = (totalDur * p.settings.fps * pixelsFactor * speedFactor) / 25;
+  // Telefoner koder typisk 3–4 gange langsommere end en computer.
+  const estSeconds = ((totalDur * p.settings.fps * pixelsFactor * speedFactor) / 25) * (p.isMobile ? 3.5 : 1);
+  const shareFile = p.result ? new File([p.result.blob], p.result.fileName, { type: 'video/mp4' }) : null;
+  const canShare = !!shareFile && typeof navigator.canShare === 'function' && navigator.canShare({ files: [shareFile] });
+  const share = async () => {
+    if (!shareFile) return;
+    try {
+      await navigator.share({ files: [shareFile] });
+    } catch {
+      /* brugeren lukkede del-menuen */
+    }
+  };
 
   return (
     <section className="export" aria-label="Eksport">
@@ -103,6 +116,12 @@ export function ExportPanel(p: Props) {
         </p>
       )}
       {pending && <p className="notice">Venter på at alle klip er læst…</p>}
+      {p.isMobile && p.running && (
+        <p className="notice warn">
+          📱 Bliv på denne side, til eksporten er færdig. Skifter du app eller låser telefonen, stopper Safari
+          behandlingen. Skærmen holdes tændt automatisk, så længe du bliver her.
+        </p>
+      )}
 
       {!p.running ? (
         <button className="primary big" onClick={p.onExport} disabled={!included.length || pending}>
@@ -137,15 +156,25 @@ export function ExportPanel(p: Props) {
         <div className="result">
           <video src={p.result.url} controls playsInline />
           <div className="result-actions">
-            <a className="button primary big" href={p.result.url} download={p.result.fileName}>
-              ⬇ Download {p.result.fileName} ({formatBytes(p.result.size)})
+            {canShare && (
+              <button className="primary big" onClick={() => void share()}>
+                {p.isMobile ? '📲 Gem i Fotos / del' : '📲 Del'}
+              </button>
+            )}
+            <a
+              className={`button big ${canShare ? '' : 'primary'}`}
+              href={p.result.url}
+              download={p.result.fileName}
+            >
+              ⬇ Download ({formatBytes(p.result.size)})
             </a>
             <button className="link" onClick={p.onDismissResult}>
               Luk
             </button>
           </div>
           <p className="muted small">
-            {p.result.label} · {p.result.clipCount} klip
+            {p.result.fileName} · {p.result.label} · {p.result.clipCount} klip
+            {canShare && p.isMobile && ' · Vælg "Gem video" i del-menuen for at lægge den i Fotos.'}
           </p>
         </div>
       )}
