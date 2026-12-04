@@ -34,8 +34,8 @@ export interface Clip {
 export type GroupMode = 'none' | 'gap' | 'day';
 
 export interface ExportSettings {
-  /** Højden på den korte side, fx 720 → 720×1280 i portræt. */
-  shortSide: 480 | 720 | 1080;
+  /** Den korte side, fx 720 → 720×1280 i portræt. 'auto' = som klippene (højst 720). */
+  shortSide: 'auto' | 480 | 720 | 1080;
   orientation: 'auto' | 'portrait' | 'landscape' | 'square';
   fps: 25 | 30 | 60;
   crf: number;

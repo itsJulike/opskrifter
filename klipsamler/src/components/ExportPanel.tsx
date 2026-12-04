@@ -1,6 +1,6 @@
 import type { Clip, ExportProgress, ExportSettings } from '../types';
 import { formatBytes, formatDuration, trimmedDuration } from '../lib/format';
-import { targetSize } from '../lib/engine';
+import { autoShortSide, targetSize } from '../lib/engine';
 
 export interface ExportResult {
   blob: Blob;
@@ -60,7 +60,14 @@ export function ExportPanel(p: Props) {
       <div className="export-grid">
         <label>
           Opløsning
-          <select value={p.settings.shortSide} onChange={(e) => set('shortSide', Number(e.target.value) as ExportSettings['shortSide'])} disabled={p.running}>
+          <select
+            value={p.settings.shortSide}
+            onChange={(e) =>
+              set('shortSide', (e.target.value === 'auto' ? 'auto' : Number(e.target.value)) as ExportSettings['shortSide'])
+            }
+            disabled={p.running}
+          >
+            <option value="auto">Som klippene ({autoShortSide(included)}p)</option>
             <option value={480}>480p (hurtigst)</option>
             <option value={720}>720p (anbefalet)</option>
             <option value={1080}>1080p (langsom)</option>

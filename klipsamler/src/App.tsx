@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
 import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
-import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4CreationTime, VIDEO_EXTENSIONS } from './lib/metadata';
+import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
 import { extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
@@ -15,7 +15,7 @@ import { ExportPanel, type ExportResult } from './components/ExportPanel';
 let idCounter = 0;
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
-const DEFAULT_SETTINGS: ExportSettings = { shortSide: 720, orientation: 'auto', fps: 30, crf: 23, preset: 'veryfast' };
+const DEFAULT_SETTINGS: ExportSettings = { shortSide: 'auto', orientation: 'auto', fps: 30, crf: 23, preset: 'veryfast' };
 // Telefoner er langsommere: vælg en hurtigere x264-indstilling som udgangspunkt.
 const MOBILE_SETTINGS: ExportSettings = { ...DEFAULT_SETTINGS, preset: 'superfast' };
 
@@ -126,7 +126,13 @@ export default function App() {
   }, []);
 
   const sortChronologically = useCallback(
-    (list: Clip[]) => [...list].sort((a, b) => clipDate(a, datePref).ms - clipDate(b, datePref).ms),
+    (list: Clip[]) =>
+      [...list].sort((a, b) => {
+        const diff = clipDate(a, datePref).ms - clipDate(b, datePref).ms;
+        if (Math.abs(diff) >= 1000) return diff;
+        // Samme sekund: typisk dele af én lang snap. De fulde dele kommer før den korte rest.
+        return (b.duration ?? 0) - (a.duration ?? 0) || diff || a.name.localeCompare(b.name);
+      }),
     [datePref],
   );
 
@@ -180,8 +186,8 @@ export default function App() {
       const newClips: Clip[] = await Promise.all(
         fresh.map(async (file) => {
           const dates: Clip['dates'] = { modified: file.lastModified };
-          const meta = await readMp4CreationTime(file);
-          if (meta != null) dates.metadata = meta;
+          const mp4 = await readMp4Info(file);
+          if (mp4.created != null) dates.metadata = mp4.created;
           const fromName = dateFromFilename(file.name, file.lastModified);
           if (fromName != null) dates.filename = fromName;
           return {
@@ -190,7 +196,7 @@ export default function App() {
             url: URL.createObjectURL(file),
             name: file.name,
             size: file.size,
-            duration: null,
+            duration: mp4.duration,
             width: null,
             height: null,
             dates,

@@ -205,6 +205,16 @@ function silentWav(): Uint8Array {
   return new Uint8Array(buf);
 }
 
+/**
+ * Vælger opløsning efter klippenes egen: at forstørre fx Snapchats 480×854 til 720p giver
+ * ikke bedre billede, men gør eksporten over dobbelt så langsom. Højst 720p automatisk.
+ */
+export function autoShortSide(clips: Clip[]): 480 | 720 {
+  const sides = clips.filter((c) => c.width && c.height).map((c) => Math.min(c.width!, c.height!));
+  if (!sides.length) return 720;
+  return Math.max(...sides) <= 540 ? 480 : 720;
+}
+
 export function targetSize(clips: Clip[], s: ExportSettings): { w: number; h: number } {
   let orientation = s.orientation;
   if (orientation === 'auto') {
@@ -217,7 +227,7 @@ export function targetSize(clips: Clip[], s: ExportSettings): { w: number; h: nu
     }
     orientation = landscape > portrait ? 'landscape' : 'portrait';
   }
-  const short = s.shortSide;
+  const short = s.shortSide === 'auto' ? autoShortSide(clips) : s.shortSide;
   const long = Math.round((short * 16) / 9 / 2) * 2;
   if (orientation === 'square') return { w: short, h: short };
   return orientation === 'portrait' ? { w: short, h: long } : { w: long, h: short };

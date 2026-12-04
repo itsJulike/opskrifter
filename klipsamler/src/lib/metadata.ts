@@ -50,21 +50,26 @@ async function findBox(
   return null;
 }
 
-/** Optagelsestidspunkt fra MP4/MOV-metadata, eller null. */
-export async function readMp4CreationTime(file: File): Promise<number | null> {
+/** Optagelsestidspunkt og varighed fra MP4/MOV-metadata ('mvhd'-boksen). */
+export async function readMp4Info(file: File): Promise<{ created: number | null; duration: number | null }> {
+  const none = { created: null, duration: null };
   try {
     const moov = await findBox(file, 'moov', 0, file.size);
-    if (!moov) return null;
+    if (!moov) return none;
     const mvhd = await findBox(file, 'mvhd', moov.start, moov.end);
-    if (!mvhd) return null;
-    const v = await readBytes(file, mvhd.start, 12);
+    if (!mvhd) return none;
+    const v = await readBytes(file, mvhd.start, 32);
     const version = v.getUint8(0);
     const secs = version === 1 ? Number(v.getBigUint64(4)) : v.getUint32(4);
-    if (!secs) return null;
-    const ms = (secs - MP4_EPOCH_OFFSET) * 1000;
-    return plausible(ms) ? ms : null;
+    const timescale = version === 1 ? v.getUint32(20) : v.getUint32(12);
+    const units = version === 1 ? Number(v.getBigUint64(24)) : v.getUint32(16);
+    const ms = secs ? (secs - MP4_EPOCH_OFFSET) * 1000 : NaN;
+    return {
+      created: secs && plausible(ms) ? ms : null,
+      duration: timescale && units ? units / timescale : null,
+    };
   } catch {
-    return null;
+    return none;
   }
 }
 
