@@ -1,0 +1,138 @@
+# Klipsamler
+
+Klipsamler er en lokal webapp, der kører i browseren. Den samler mange korte videoklip (fx downloadede
+Snapchat-klip) til én MP4. Du kan gennemse klippene, sortere dem, fravælge dem du ikke vil have med,
+trimme dem og til sidst samle dem.
+
+**Alt foregår i din browser.** Der er ingen server, og dine videoer bliver aldrig uploadet. Selve
+videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
+
+## Funktioner
+
+- **Import:** Træk filer ind, eller vælg dem med filvælgeren. Du kan vælge mange på én gang
+  (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv` m.fl.). Filer, der ikke er video, og dubletter springes over.
+- **Metadata:** Hvert klip viser filnavn, varighed, opløsning, størrelse, tidsstempel og en thumbnail.
+- **Kronologisk sortering:** Optagelsestidspunktet findes i denne rækkefølge:
+  1. MP4/MOV-metadata (`creation_time` i `mvhd`-boksen, som læses direkte fra filen)
+  2. en dato i filnavnet (fx `2024-05-12_13-45-10.mp4`, `20240512_134510.mp4` eller `2024-05-12_…`)
+  3. filens ændringsdato (`lastModified`)
+
+  Under "Tidsstempel" i værktøjslinjen kan du tvinge appen til at bruge én bestemt kilde.
+- **Tidsgab:** Der vises en tydelig "⏱ 2 t 14 min pause"-markering mellem to klip, når der er længere
+  imellem dem end tærsklen. Tærsklen kan justeres (forvalg: 5 min, 15 min og 1 time).
+- **Sektioner:** Klippene kan opdeles efter tidsgab eller efter dag. Hver sektion har knapperne
+  "Medtag alle", "Fravælg alle" og "Eksportér sektion".
+- **Manuel rækkefølge:** Træk i kortene, eller brug ▲▼. Hvis du har flyttet et klip ud af tidsorden,
+  vises det med en blå markering. "Sortér kronologisk" sætter rækkefølgen tilbage.
+- **Fravalg og sletning:** Kontakten på hvert kort tager klippet med eller ud af videoen. ✕ fjerner
+  klippet fra listen.
+- **Trimning:** Sæt start og slut med en slider med to håndtag eller med talfelter (ned til
+  millisekunder). Du kan også sætte start og slut ved afspilningshovedet. "Afspil udsnit" stopper
+  præcist ved slutpunktet.
+  Genveje: `mellemrum` afspiller, `I`/`O` sætter start/slut, `←`/`→` går én frame (med `shift` ét
+  sekund), og `↑`/`↓` vælger forrige/næste klip.
+- **Eksport:** Alle klip normaliseres til samme format: H.264 (yuv420p), AAC i 48 kHz stereo,
+  fast framerate og samme opløsning. Klip med et andet billedformat får sorte kanter
+  (letterbox/pillarbox), og klip uden lyd får stille lyd. Derefter samles de uden at blive kodet igen.
+  Undervejs vises en fremdriftsbjælke med statusbeskeder. Du kan annullere, og når videoen er færdig,
+  kan du se den og downloade den.
+- **Formater browseren ikke kan afspille** (fx HEVC/H.265-`.mov` i nogle browsere): Her læser FFmpeg
+  metadata og laver en thumbnail. Klippet kan stadig trimmes med talfelterne og eksporteres.
+
+## Kom i gang lokalt
+
+Du skal bruge [Node.js](https://nodejs.org) 18 eller nyere (20/22 anbefales).
+
+```bash
+cd klipsamler
+npm install
+npm run dev
+```
+
+Åbn den adresse, Vite viser (normalt http://localhost:5173).
+
+Sådan tester du produktionsudgaven, præcis som den kommer til at køre på GitHub Pages:
+
+```bash
+npm run build
+npm run preview      # http://localhost:4173
+```
+
+### Sådan tester du den
+
+1. Træk 5–10 klip ind (gerne fra forskellige dage).
+2. Tjek at de står i tidsorden, og at der er pausemarkeringer, hvor du forventer dem. Prøv at
+   ændre tærsklen og "Opdel i".
+3. Klik på et klip, trim det, og tryk "Afspil udsnit".
+4. Flyt et par klip, og fravælg et.
+5. Vælg 480p eller 720p, og tryk "Saml og eksportér video". Første gang hentes videomotoren
+   (ca. 32 MB, ca. 10 MB komprimeret). Derefter ligger den i browserens cache.
+
+## Udgiv på GitHub Pages
+
+Appen er rene statiske filer (`dist/`). Den bruger **single-threaded** `@ffmpeg/core`, som ikke
+kræver `SharedArrayBuffer`. Derfor er der ikke brug for de COOP/COEP-headers, som GitHub Pages ikke
+kan sætte, og heller ikke for `coi-serviceworker`. Det hele virker direkte. `base: './'` i
+`vite.config.ts` sørger for, at appen også virker fra en undermappe som `https://bruger.github.io/repo/`.
+
+**Anbefalet: et eget repo** (ligesom Tilbud):
+
+1. Opret et nyt repo på GitHub, fx `klipsamler`.
+2. Kopiér indholdet af denne mappe til roden af repoet, også `.github/workflows/deploy.yml`, og push
+   til `main`.
+3. På GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+4. Workflowet bygger og udgiver appen ved hvert push. Adressen står under Actions-kørslen og i
+   Settings → Pages.
+
+**Uden Actions:** Kør `npm run build`, og læg indholdet af `dist/` på en hvilken som helst statisk
+webhost (GitHub Pages fra en `gh-pages`-branch, Netlify, Cloudflare Pages eller en almindelig
+webserver).
+
+## Teknisk struktur
+
+```
+klipsamler/
+├── index.html
+├── vite.config.ts            base './', FFmpeg udelukket fra pre-bundling
+├── .github/workflows/deploy.yml
+└── src/
+    ├── main.tsx
+    ├── App.tsx               tilstand, import, sortering, sektioner/tidsgab, drag-and-drop, eksport
+    ├── types.ts
+    ├── styles.css            mørkt redigeringstema
+    ├── lib/
+    │   ├── metadata.ts       mvhd-parser, dato fra filnavn, probe og thumbnail via <video>
+    │   ├── engine.ts         FFmpeg.wasm: kø, WORKERFS-montering, normalisering og concat
+    │   └── format.ts         formatering af tid, datoer og størrelser
+    └── components/
+        ├── ClipCard.tsx      kort i listen (thumbnail, metadata, til/fra, ▲▼, ✕)
+        ├── TrimEditor.tsx    afspiller, dual-range trim, genveje
+        ├── RangeSlider.tsx
+        └── ExportPanel.tsx   indstillinger, fremdrift, fejl, resultat og download
+```
+
+**Eksport, trin for trin** (`src/lib/engine.ts`):
+
+1. FFmpeg-kernen (`ffmpeg-core.js` + `.wasm`) er bundlet med appen og hentes fra samme domæne, så
+   der bruges intet CDN.
+2. For hvert klip: Filen monteres med `WORKERFS`. Den læses dermed direkte fra disken og kopieres
+   ikke ind i wasm-hukommelsen. `ffmpeg -i` fortæller, om der er et lydspor. Derefter kodes klippet:
+   `-ss/-t` (trim), `scale+pad+setsar+fps+format=yuv420p`, `aresample=async=1` og
+   `libx264` + `aac`. Klip uden lyd får en loopet, stille WAV.
+3. Hvert færdigt segment flyttes straks ud af wasm-hukommelsen som en `Blob`.
+4. Segmenterne monteres igen med `WORKERFS` og samles med concat-demuxeren og `-c copy -movflags
+   +faststart`. Kun selve resultatet ligger i wasm-hukommelsen.
+
+## Begrænsninger og gode råd
+
+- **Hastighed:** Single-threaded x264 i WebAssembly er langsommere end FFmpeg installeret på
+  computeren. Regn med mindst lige så lang behandlingstid som videoens længde ved 720p. 480p og
+  "Hurtigst" er markant hurtigere.
+- **Hukommelse:** Browseren giver typisk wasm 2–4 GB. Inputfilerne fylder ikke i wasm-hukommelsen,
+  men den færdige video skal kunne være der. Hvis eksporten fejler med en hukommelsesfejl, så
+  eksportér én sektion ad gangen, eller vælg lavere opløsning eller kvalitet. Appen advarer ved
+  store samlinger.
+- **Tidszoner:** `creation_time` gemmes i UTC og vises i din lokale tid. Datoer i filnavne tolkes
+  som lokal tid.
+- Lukker eller genindlæser du fanen, mister du listen (filerne ligger kun i hukommelsen). Appen
+  spørger, før fanen lukkes.

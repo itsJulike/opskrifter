@@ -1,0 +1,46 @@
+export type ClipStatus = 'loading' | 'ready' | 'no-preview' | 'error';
+
+/** Hvor et klips tidsstempel kommer fra. */
+export type DateSource = 'metadata' | 'filename' | 'modified';
+export type DatePreference = 'auto' | DateSource;
+
+export interface Clip {
+  id: string;
+  file: File;
+  /** Object-URL til afspilning i browseren. */
+  url: string;
+  name: string;
+  size: number;
+  /** Varighed i sekunder (null indtil den er læst). */
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  /** Alle de tidsstempler vi har kunnet finde (ms siden 1970). */
+  dates: Partial<Record<DateSource, number>>;
+  thumb: string | null;
+  status: ClipStatus;
+  error?: string;
+  /** Med i den samlede video? */
+  included: boolean;
+  /** Trim i sekunder. trimEnd = null betyder "til slutningen". */
+  trimStart: number;
+  trimEnd: number | null;
+}
+
+export type GroupMode = 'none' | 'gap' | 'day';
+
+export interface ExportSettings {
+  /** Højden på den korte side, fx 720 → 720×1280 i portræt. */
+  shortSide: 480 | 720 | 1080;
+  orientation: 'auto' | 'portrait' | 'landscape' | 'square';
+  fps: 25 | 30 | 60;
+  crf: number;
+  preset: 'ultrafast' | 'superfast' | 'veryfast' | 'faster' | 'medium';
+}
+
+export interface ExportProgress {
+  /** 0–1 samlet fremdrift. */
+  ratio: number;
+  message: string;
+  step: 'loading' | 'encoding' | 'joining' | 'done';
+}
