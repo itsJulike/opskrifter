@@ -5,8 +5,9 @@ import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedD
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4CreationTime, VIDEO_EXTENSIONS } from './lib/metadata';
 import { extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
-import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener } from './lib/engine';
+import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { ClipCard } from './components/ClipCard';
+import { SequencePreview } from './components/SequencePreview';
 import { keepScreenOn } from './lib/wakelock';
 import { TrimEditor } from './components/TrimEditor';
 import { ExportPanel, type ExportResult } from './components/ExportPanel';
@@ -62,6 +63,7 @@ export default function App() {
   const isTouch = useMediaQuery('(pointer: coarse)');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
@@ -463,6 +465,12 @@ export default function App() {
     window.addEventListener('pointercancel', end);
   };
 
+  const previewClips = useMemo(
+    () => clips.filter((c) => c.included && c.status !== 'error' && c.status !== 'loading'),
+    [clips],
+  );
+  const previewSize = targetSize(previewClips, settings);
+
   const selectedIndex = clips.findIndex((c) => c.id === selectedId);
   const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
   const includedCount = clips.filter((c) => c.included).length;
@@ -774,6 +782,7 @@ export default function App() {
               result={result}
               log={log}
               onExport={() => void runExport(null, 'Hele samlingen')}
+              onPreview={() => setPreviewOpen(true)}
               onCancel={() => abortRef.current?.abort()}
               onDismissResult={() => {
                 if (result) URL.revokeObjectURL(result.url);
@@ -783,6 +792,24 @@ export default function App() {
             />
           </section>
         </main>
+      )}
+
+      {previewOpen && (
+        <SequencePreview
+          clips={previewClips}
+          width={previewSize.w}
+          height={previewSize.h}
+          onClose={() => setPreviewOpen(false)}
+          onEdit={(id) => {
+            setPreviewOpen(false);
+            setSelectedId(id);
+            if (isMobile) setEditorOpen(true);
+            else
+              requestAnimationFrame(() =>
+                document.querySelector(`[data-clip-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+              );
+          }}
+        />
       )}
 
       {fileDrag && (

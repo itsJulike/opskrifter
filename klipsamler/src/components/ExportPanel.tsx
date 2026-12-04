@@ -22,6 +22,7 @@ interface Props {
   result: ExportResult | null;
   log: string[];
   onExport: () => void;
+  onPreview: () => void;
   onCancel: () => void;
   onDismissResult: () => void;
 }
@@ -124,9 +125,14 @@ export function ExportPanel(p: Props) {
       )}
 
       {!p.running ? (
-        <button className="primary big" onClick={p.onExport} disabled={!included.length || pending}>
-          🎬 Saml og eksportér video
-        </button>
+        <div className="export-buttons">
+          <button className="big" onClick={p.onPreview} disabled={!included.length}>
+            ▶ Forhåndsvis samlet video
+          </button>
+          <button className="primary big" onClick={p.onExport} disabled={!included.length || pending}>
+            🎬 Saml og eksportér video
+          </button>
+        </div>
       ) : (
         <button className="big" onClick={p.onCancel}>
           Annullér
