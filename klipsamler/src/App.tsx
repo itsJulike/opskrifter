@@ -10,10 +10,10 @@ import { keepScreenOn } from './lib/wakelock';
 import { arrangeByRecording, continuityScore, findLinks, isSurelyAlone } from './lib/continuity';
 import { Player, type PlayerApi } from './components/Player';
 import { Inspector } from './components/Inspector';
-import { Sidebar, type Entry, type SidebarItem } from './components/Sidebar';
+import { Sidebar, type Entry, type Filter, type SidebarItem } from './components/Sidebar';
 import { ExportStep, type ExportPhase, type ExportResult } from './components/ExportStep';
 import { ImportStep } from './components/ImportStep';
-import { Arrow, Check, Lock, Logo, More, Plus, Scissors } from './components/Icons';
+import { Arrow, Check, ChevronLeft, ChevronRight, Lock, Logo, More, Plus, Scissors } from './components/Icons';
 
 let idCounter = 0;
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
@@ -61,6 +61,53 @@ const stampOf = (ms: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 };
 
+const safeName = (t: string) => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+/** Titel, der kan klikkes og omdøbes. Tomt navn = standardnavnet. */
+function TitleEdit({ value, fallback, onSave }: { value: string; fallback: string; onSave: (v: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  if (editing)
+    return (
+      <input
+        className="title-input"
+        autoFocus
+        value={draft}
+        placeholder={fallback}
+        aria-label="Navn"
+        maxLength={80}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.currentTarget.select()}
+        onBlur={() => {
+          setEditing(false);
+          onSave(draft.trim());
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            setDraft(value);
+            setEditing(false);
+          }
+        }}
+      />
+    );
+  return (
+    <button
+      className="title-btn"
+      onClick={() => {
+        setDraft(value);
+        setEditing(true);
+      }}
+      title="Klik for at give et navn"
+    >
+      {value || fallback}
+      <svg width="13" height="13" viewBox="0 0 18 18" aria-hidden="true">
+        <path d="M11.5 3.5l3 3L6 15H3v-3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+}
+
 export default function App() {
   const [step, setStep] = useState<Step>('import');
   const [clips, setClips] = useState<Clip[]>([]);
@@ -85,11 +132,12 @@ export default function App() {
   const isTouch = useMediaQuery('(pointer: coarse)');
   const [menuOpen, setMenuOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
   /** Eksportér kun disse klip (én optagelse) i stedet for hele samlingen. */
-  const [exportScope, setExportScope] = useState<{ ids: string[]; label: string } | null>(null);
+  const [exportScope, setExportScope] = useState<{ ids: string[]; label: string; title?: string } | null>(null);
 
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [phase, setPhase] = useState<ExportPhase | null>(null);
@@ -446,7 +494,8 @@ export default function App() {
                 ? fmtDay(timeOf(sec[0])).replace(/^./, (ch) => ch.toUpperCase())
                 : `Sektion ${si + 1}`
             : 'Enkeltklip';
-      const entry: Entry = { key: sec[0].id, kind, label, clips: sec };
+      const named = sec[0].title?.trim();
+      const entry: Entry = { key: sec[0].id, kind, label: named || label, fallback: named ? label : undefined, clips: sec };
       items.push({ type: 'entry', entry });
       list.push(entry);
       last = sec[sec.length - 1];
@@ -456,9 +505,16 @@ export default function App() {
   }, [sections, separated, groupMode, thresholdMs, timeOf, sureSingleIds]);
 
   const separatedClips = separated ? sureSingles : null;
+  const sepEntry = (c: Clip): Entry => ({
+    key: `single-${c.id}`,
+    kind: 'single',
+    label: c.title?.trim() || 'Enkeltklip',
+    fallback: c.title?.trim() ? 'Enkeltklip' : undefined,
+    clips: [c],
+  });
   const activeEntry: Entry | null = useMemo(() => {
     const sep = separatedClips?.find((c) => c.id === selectedId);
-    if (sep) return { key: `single-${sep.id}`, kind: 'single', label: 'Enkeltklip', clips: [sep] };
+    if (sep) return sepEntry(sep);
     return entries.find((e) => e.clips.some((c) => c.id === selectedId)) ?? entries[0] ?? null;
   }, [entries, separatedClips, selectedId]);
 
@@ -466,6 +522,57 @@ export default function App() {
   useEffect(() => {
     if (activeEntry && !activeEntry.clips.some((c) => c.id === selectedId)) setSelectedId(activeEntry.clips[0].id);
   }, [activeEntry, selectedId]);
+
+  // ---------- Filter og navigation mellem optagelser ----------
+  const showFilters = groupMode === 'recording';
+  const activeFilter: Filter = showFilters ? filter : 'all';
+  const counts: Record<Filter, number> = {
+    all: entries.length + (separatedClips?.length ?? 0),
+    recording: entries.filter((e) => e.kind === 'recording').length,
+    single: entries.filter((e) => e.kind === 'single').length + (separatedClips?.length ?? 0),
+    unsure: entries.filter((e) => e.kind === 'unsure').length,
+  };
+  const visibleItems: SidebarItem[] =
+    activeFilter === 'all'
+      ? sideItems
+      : entries.filter((e) => e.kind === activeFilter).map((entry) => ({ type: 'entry', entry }));
+  const showSeparated = activeFilter === 'all' || activeFilter === 'single';
+  const navList: Entry[] = [
+    ...visibleItems.flatMap((it) => (it.type === 'entry' ? [it.entry] : [])),
+    ...(showSeparated && separatedClips ? separatedClips.map(sepEntry) : []),
+  ];
+  const navIndex = activeEntry ? navList.findIndex((e) => e.key === activeEntry.key) : -1;
+  const goEntry = (delta: number) => {
+    const next = navList[(navIndex < 0 ? (delta > 0 ? -1 : navList.length) : navIndex) + delta];
+    if (next) setSelectedId(next.clips[0].id);
+  };
+  // Et filter, der ikke længere har klip, falder tilbage til "Alle".
+  useEffect(() => {
+    if (filter !== 'all' && !counts[filter]) setFilter('all');
+  }, [filter, counts]);
+  // Skift af filter: vælg den første, hvis den valgte ikke er med.
+  useEffect(() => {
+    if (navIndex < 0 && navList.length && step === 'review') setSelectedId(navList[0].clips[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFilter]);
+  // ↑/↓ skifter optagelse.
+  useEffect(() => {
+    if (step !== 'review') return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        goEntry(e.key === 'ArrowUp' ? -1 : 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const rename = (entry: Entry, name: string) => {
+    const ids = entry.clips.map((c) => c.id);
+    setClips((cs) => cs.map((c) => (c.id === ids[0] ? { ...c, title: name || undefined } : ids.includes(c.id) && c.title ? { ...c, title: undefined } : c)));
+  };
 
   const selectedIndex = clips.findIndex((c) => c.id === selectedId);
   const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
@@ -514,7 +621,7 @@ export default function App() {
         ext = '.mp4';
       } else report(1, 'bruges som det er');
       const ms = timeOf(c);
-      const base = stampOf(ms);
+      const base = stampOf(ms) + (c.title?.trim() ? ` ${safeName(c.title)}` : '');
       let name = base + ext;
       for (let n = 2; used.has(name); n++) name = `${base}-${n}${ext}`;
       used.add(name);
@@ -565,7 +672,9 @@ export default function App() {
           blob,
           url: URL.createObjectURL(blob),
           size: blob.size,
-          fileName: `samlet-${stampOf(timeOf(mainList[0])).slice(0, 10)}${exportScope ? '-optagelse' : ''}.mp4`,
+          fileName: exportScope?.title
+            ? `${safeName(exportScope.title)}.mp4`
+            : `samlet-${stampOf(timeOf(mainList[0])).slice(0, 10)}${exportScope ? '-optagelse' : ''}.mp4`,
           label: exportScope?.label ?? 'Hele samlingen',
           clipCount: mainList.length,
         });
@@ -817,11 +926,11 @@ export default function App() {
           <Sidebar
             heading={groupMode === 'recording' ? 'Optagelser' : groupMode === 'day' ? 'Dage' : 'Sektioner'}
             summary={summary}
-            items={sideItems}
+            items={visibleItems}
             activeKey={activeEntry?.key ?? null}
             onSelect={(e) => setSelectedId(e.clips[0].id)}
             datePref={datePref}
-            separated={separatedClips}
+            separated={showSeparated ? separatedClips : null}
             selectedId={selectedId}
             onSelectClip={(id) => setSelectedId(id)}
             onUnseparate={() => setSinglesMode('included')}
@@ -832,6 +941,9 @@ export default function App() {
             }
             loading={loadingCount ? { done: clips.length - loadingCount, total: clips.length } : null}
             unsure={unsure}
+            filter={showFilters ? activeFilter : null}
+            counts={counts}
+            onFilter={setFilter}
           />
           <div className="studio-main">
             {notices}
@@ -850,7 +962,27 @@ export default function App() {
                 width={frame.w}
                 height={frame.h}
                 fill={settings.fit === 'fill'}
-                title={activeEntry.label}
+                title={
+                  <span className="rec-nav">
+                    <button className="round small" onClick={() => goEntry(-1)} disabled={navIndex <= 0} aria-label="Forrige optagelse" title="Forrige optagelse (↑)">
+                      <ChevronLeft />
+                    </button>
+                    <button className="round small" onClick={() => goEntry(1)} disabled={navIndex < 0 || navIndex >= navList.length - 1} aria-label="Næste optagelse" title="Næste optagelse (↓)">
+                      <ChevronRight />
+                    </button>
+                    <TitleEdit
+                      key={activeEntry.key}
+                      value={activeEntry.fallback ? activeEntry.label : ''}
+                      fallback={activeEntry.fallback ?? activeEntry.label}
+                      onSave={(v) => rename(activeEntry, v)}
+                    />
+                    {navList.length > 1 && navIndex >= 0 && (
+                      <span className="muted small nav-pos">
+                        {navIndex + 1} af {navList.length}
+                      </span>
+                    )}
+                  </span>
+                }
                 subtitle={
                   <>
                     {shortDay.format(activeMs)} · {fmtTime(activeMs)}
@@ -874,7 +1006,11 @@ export default function App() {
                         className="btn small"
                         disabled={!activeIncluded.length || running}
                         onClick={() => {
-                          setExportScope({ ids: activeClips.map((c) => c.id), label: `${activeEntry.label} (${shortDay.format(activeMs)})` });
+                          setExportScope({
+                            ids: activeClips.map((c) => c.id),
+                            label: `${activeEntry.label} (${shortDay.format(activeMs)})`,
+                            title: activeEntry.fallback ? activeEntry.label : undefined,
+                          });
                           setStep('export');
                         }}
                       >

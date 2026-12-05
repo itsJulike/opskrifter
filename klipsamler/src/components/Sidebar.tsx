@@ -6,8 +6,11 @@ export interface Entry {
   key: string;
   kind: 'recording' | 'section' | 'single' | 'unsure';
   label: string;
+  /** Standardnavnet (fx "Optagelse 3"), når brugeren har givet sit eget. */
+  fallback?: string;
   clips: Clip[];
 }
+export type Filter = 'all' | 'recording' | 'single' | 'unsure';
 export type SidebarItem = { type: 'entry'; entry: Entry } | { type: 'gap'; key: string; ms: number };
 
 interface Props {
@@ -25,7 +28,18 @@ interface Props {
   ask: { count: number; onYes: () => void; onNo: () => void } | null;
   loading: { done: number; total: number } | null;
   unsure: Clip[];
+  /** Filtre vises kun ved "Sammenhængende optagelser". */
+  filter: Filter | null;
+  counts: Record<Filter, number>;
+  onFilter: (f: Filter) => void;
 }
+
+const FILTERS: [Filter, string][] = [
+  ['all', 'Alle'],
+  ['recording', 'Optagelser'],
+  ['single', 'Enkeltklip'],
+  ['unsure', 'Tjek'],
+];
 
 const shortDay = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short' });
 
@@ -46,6 +60,22 @@ export function Sidebar(p: Props) {
         <h1>{p.heading}</h1>
         <span className="muted small">{p.summary}</span>
       </div>
+
+      {p.filter && (
+        <div className="filters" role="group" aria-label="Filtrér">
+          {FILTERS.map(([f, label]) => (
+            <button
+              key={f}
+              className={`chip ${p.filter === f ? 'on' : ''} ${f === 'unsure' && p.counts.unsure ? 'warn' : ''}`}
+              aria-pressed={p.filter === f}
+              onClick={() => p.onFilter(f)}
+              disabled={f !== 'all' && !p.counts[f]}
+            >
+              {label} <span className="count">{p.counts[f]}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {p.loading && (
         <div className="side-loading" role="status">
@@ -97,6 +127,7 @@ export function Sidebar(p: Props) {
                 <span className="entry-text">
                   <span className="entry-name">
                     {e.label}
+                    {e.fallback && <span className="muted fallback"> · {e.fallback}</span>}
                     {e.kind === 'unsure' && <span className="tag warn">tjek</span>}
                   </span>
                   <span className="muted small">
@@ -136,8 +167,16 @@ export function Sidebar(p: Props) {
         </section>
       )}
 
-      {p.unsure.length > 0 && (
-        <button className="side-unsure" onClick={() => p.onSelectClip(p.unsure[0].id)}>
+      {p.items.length === 0 && !(p.separated && p.separated.length) && <p className="muted small side-empty">Ingen klip i dette filter.</p>}
+
+      {p.unsure.length > 0 && p.filter !== 'unsure' && (
+        <button
+          className="side-unsure"
+          onClick={() => {
+            if (p.filter) p.onFilter('unsure');
+            p.onSelectClip(p.unsure[0].id);
+          }}
+        >
           <Alert />
           <span>
             <strong>

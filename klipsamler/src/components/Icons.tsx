@@ -45,3 +45,5 @@ export const Film = ({ size = 18 }: P) =>
   svg(size, <><rect x="3" y="2.5" width="12" height="13" rx="2" {...S} /><path d="M6 2.5v13M12 2.5v13M3 6.5h3M3 11.5h3M12 6.5h3M12 11.5h3" {...S} strokeWidth={1.3} /></>);
 export const Close = ({ size = 16 }: P) => svg(size, <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" {...S} />);
 export const Plus = ({ size = 16 }: P) => svg(size, <path d="M9 3.5v11M3.5 9h11" {...S} />);
+export const ChevronLeft = ({ size = 16 }: P) => svg(size, <path d="M11 4L6 9l5 5" {...S} strokeWidth={2} />);
+export const ChevronRight = ({ size = 16 }: P) => svg(size, <path d="M7 4l5 5-5 5" {...S} strokeWidth={2} />);

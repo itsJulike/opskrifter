@@ -33,6 +33,8 @@ export interface Clip {
   source?: string;
   /** Små billeder fra start og slut, til at finde dele af samme optagelse. */
   sig?: Signature;
+  /** Navn, brugeren har givet optagelsen (gemt på dens første klip). */
+  title?: string;
 }
 
 export type GroupMode = 'recording' | 'gap' | 'day' | 'none';

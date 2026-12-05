@@ -46,6 +46,11 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   tidslinjen under afspilleren viser klippene som blokke. Den grønne markør mellem to klip betyder
   "glidende overgang". Klik på den for at dele optagelsen op. "Med i videoen" og "Eksportér kun
   denne" gælder hele optagelsen.
+- **Filtre og navigation:** Øverst i sidepanelet kan du filtrere på Alle, Optagelser, Enkeltklip og
+  Tjek (klip appen ikke er sikker på). Pilene ‹ › ved titlen (eller `↑`/`↓`) går til forrige/næste
+  optagelse i det valgte filter.
+- **Navne:** Klik på titlen for at give en optagelse eller et enkeltklip et navn. Navnet vises i
+  sidepanelet og bruges i filnavnet, når du eksporterer.
 - **Det valgte klip (til højre, på telefonen under "Ret klip"):** Med i videoen, beskæring med to
   håndtag eller talfelter, "Fortsætter forrige klip", flyt tidligere/senere og fjern.
   Genveje: `mellemrum` afspiller, og `←`/`→` skifter klip.
