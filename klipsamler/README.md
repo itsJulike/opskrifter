@@ -1,6 +1,7 @@
 # Klipsamler
 
-Klipsamler er en lokal webapp, der kører i browseren. Den samler mange korte videoklip (fx downloadede
+Klipsamler er en lokal webapp, der kører i browseren. Den er bygget som tre trin, Importér →
+Gennemse → Eksportér, i en mørk eller lys udgave efter systemets indstilling. Den samler mange korte videoklip (fx downloadede
 Snapchat-klip) til én MP4. Du kan gennemse klippene, sortere dem, fravælge dem du ikke vil have med,
 trimme dem og til sidst samle dem.
 
@@ -38,19 +39,16 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   har en klart dårlig overgang i begge retninger. Ellers markeres det "måske enkeltklip" og bliver
   i den samlede video. Hvis appen har taget fejl, kan du rette det i trim-vinduet med kontakten
   "Fortsætter det forrige klip".
-- **Tidsgab:** Der vises en tydelig "⏱ 2 t 14 min pause"-markering mellem to klip, når der er længere
-  imellem dem end tærsklen. Tærsklen kan justeres (forvalg: 5 min, 15 min og 1 time).
-- **Sektioner:** Klippene kan opdeles efter tidsgab eller efter dag. Hver sektion har knapperne
-  "Medtag alle", "Fravælg alle" og "Eksportér sektion".
-- **Manuel rækkefølge:** Træk i kortene, eller brug ▲▼. Hvis du har flyttet et klip ud af tidsorden,
-  vises det med en blå markering. "Sortér kronologisk" sætter rækkefølgen tilbage.
-- **Fravalg og sletning:** Kontakten på hvert kort tager klippet med eller ud af videoen. ✕ fjerner
-  klippet fra listen.
-- **Trimning:** Sæt start og slut med en slider med to håndtag eller med talfelter (ned til
-  millisekunder). Du kan også sætte start og slut ved afspilningshovedet. "Afspil udsnit" stopper
-  præcist ved slutpunktet.
-  Genveje: `mellemrum` afspiller, `I`/`O` sætter start/slut, `←`/`→` går én frame (med `shift` ét
-  sekund), og `↑`/`↓` vælger forrige/næste klip.
+- **Pauser:** Mellem optagelserne i sidepanelet vises, hvor lang pause der er, når den er længere
+  end tærsklen (kan ændres i menuen ⋯).
+- **Opdeling:** I menuen ⋯ kan du i stedet opdele efter pauser i tid, efter dag eller slet ikke.
+- **Gennemse:** Vælg en optagelse i sidepanelet. Den afspilles i ét stræk med trimningen, og
+  tidslinjen under afspilleren viser klippene som blokke. Den grønne markør mellem to klip betyder
+  "glidende overgang". Klik på den for at dele optagelsen op. "Med i videoen" og "Eksportér kun
+  denne" gælder hele optagelsen.
+- **Det valgte klip (til højre, på telefonen under "Ret klip"):** Med i videoen, beskæring med to
+  håndtag eller talfelter, "Fortsætter forrige klip", flyt tidligere/senere og fjern.
+  Genveje: `mellemrum` afspiller, og `←`/`→` skifter klip.
 - **Eksport:** Alle klip normaliseres til samme format: H.264 (yuv420p), AAC i 48 kHz stereo,
   fast framerate og samme opløsning. Formatet "Som klippene" bruger klippenes eget billedforhold
   (fx Snapchats høje klip), så der ikke kommer sorte kanter. Hvis klippene har forskellige formater,
@@ -64,10 +62,10 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 
 ## Brug på iPhone
 
-Appen er tilpasset telefonen. Topbaren er kompakt, og indstillingerne ligger bag ⚙. Trimningen
-åbner i et fuldskærmsvindue med store håndtag, og du flytter klip ved at holde på ⋮⋮ og trække.
-Når videoen er færdig, åbner "Gem i Fotos / del" iPhones del-menu, hvor "Gem video" lægger den i
-kamerarullen.
+Appen er tilpasset telefonen. Trinene står øverst, afspilleren og tidslinjen fylder skærmen, og
+optagelserne kan scrolles sidelæns nedenunder. "Ret klip" åbner det valgte klip i et vindue nedefra
+med store håndtag til beskæring. Når videoen er færdig, åbner "Gem i Fotos" iPhones del-menu, hvor
+"Gem video" lægger den i kamerarullen.
 
 - **Bliv på siden under eksport.** Safari sætter siden på pause, når du skifter app eller låser
   telefonen, og så stopper eksporten. Appen holder skærmen tændt, mens eksporten kører
@@ -147,10 +145,13 @@ klipsamler/
     │   ├── engine.ts         FFmpeg.wasm: kø, WORKERFS-montering, normalisering og concat
     │   └── format.ts         formatering af tid, datoer og størrelser
     └── components/
-        ├── ClipCard.tsx      kort i listen (thumbnail, metadata, til/fra, ▲▼, ✕)
-        ├── TrimEditor.tsx    afspiller, dual-range trim, genveje
+        ├── ImportStep.tsx    trin 1: træk filer ind
+        ├── Sidebar.tsx       trin 2: optagelser, pauser og enkeltklip
+        ├── Player.tsx        trin 2: afspiller + tidslinje for den valgte optagelse
+        ├── Inspector.tsx     trin 2: det valgte klip (med/ikke med, beskær, sammenhæng)
+        ├── ExportStep.tsx    trin 3: indstillinger, fremdrift, resultat og download
         ├── RangeSlider.tsx
-        └── ExportPanel.tsx   indstillinger, fremdrift, fejl, resultat og download
+        └── Icons.tsx
 ```
 
 **Eksport, trin for trin** (`src/lib/engine.ts`):

@@ -321,7 +321,7 @@ async function doExport({ clips, settings, onProgress, signal }: ExportJob): Pro
     for (let i = 0; i < clips.length; i++) {
       check();
       const clip = clips[i];
-      const label = `Klip ${i + 1} af ${clips.length}: ${clip.name}`;
+      const label = `Klip ${i + 1} af ${clips.length}`;
       onProgress({ ratio: (doneSec / total) * ENCODE_SHARE, step: 'encoding', message: `${label} – læser…` });
 
       const segName = `seg_${String(i).padStart(4, '0')}.mp4`;

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { DragEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
-import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
+import { clipDate, fmtDay, fmtTime, formatDuration, sameDay, trimmedDuration } from './lib/format';
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
 import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
-import { ClipCard } from './components/ClipCard';
-import { SequencePreview } from './components/SequencePreview';
 import { keepScreenOn } from './lib/wakelock';
 import { arrangeByRecording, continuityScore, findLinks, isSurelyAlone } from './lib/continuity';
-import { TrimEditor } from './components/TrimEditor';
-import { ExportPanel, type ExportResult } from './components/ExportPanel';
+import { Player, type PlayerApi } from './components/Player';
+import { Inspector } from './components/Inspector';
+import { Sidebar, type Entry, type SidebarItem } from './components/Sidebar';
+import { ExportStep, type ExportPhase, type ExportResult } from './components/ExportStep';
+import { ImportStep } from './components/ImportStep';
+import { Arrow, Check, Lock, Logo, More, Plus, Scissors } from './components/Icons';
 
 let idCounter = 0;
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
@@ -19,6 +21,14 @@ const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 const DEFAULT_SETTINGS: ExportSettings = { shortSide: 'auto', orientation: 'auto', fit: 'fill', fps: 30, crf: 23, preset: 'veryfast' };
 // Telefoner er langsommere: vælg en hurtigere x264-indstilling som udgangspunkt.
 const MOBILE_SETTINGS: ExportSettings = { ...DEFAULT_SETTINGS, preset: 'superfast' };
+
+type Step = 'import' | 'review' | 'export';
+const STEPS: [Step, string][] = [
+  ['import', 'Importér'],
+  ['review', 'Gennemse'],
+  ['export', 'Eksportér'],
+];
+const shortDay = new Intl.DateTimeFormat('da-DK', { weekday: 'short', day: 'numeric', month: 'short' });
 
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(() => window.matchMedia(query).matches);
@@ -30,12 +40,6 @@ function useMediaQuery(query: string): boolean {
   }, [query]);
   return match;
 }
-
-type Row =
-  | { kind: 'section'; key: string; index: number; label: string; clips: Clip[] }
-  | { kind: 'gap'; key: string; ms: number }
-  | { kind: 'singles'; key: string; clips: Clip[] }
-  | { kind: 'clip'; key: string; clip: Clip; position: number; single: Single };
 
 /** 'sure' = hænger med sikkerhed ikke sammen med andre; 'unsure' = kunne ikke afgøres sikkert. */
 type Single = 'sure' | 'unsure' | false;
@@ -50,7 +54,15 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
   );
 }
 
+const includable = (c: Clip) => c.included && c.status !== 'error' && c.status !== 'loading';
+const stampOf = (ms: number) => {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+};
+
 export default function App() {
+  const [step, setStep] = useState<Step>('import');
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [thresholdMin, setThresholdMin] = useState(15);
@@ -68,26 +80,26 @@ export default function App() {
     window.matchMedia('(pointer: coarse)').matches ? MOBILE_SETTINGS : DEFAULT_SETTINGS,
   );
   const [fileDrag, setFileDrag] = useState(false);
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ id: string; where: 'before' | 'after' } | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const isMobile = useMediaQuery('(max-width: 760px)');
   const isTouch = useMediaQuery('(pointer: coarse)');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
-  /** Åben forhåndsvisning: ids = null betyder hele samlingen, ellers kun de klip (en sektion). */
-  const [preview, setPreview] = useState<{ ids: string[] | null; label: string; sectionIndex?: number } | null>(null);
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
+  /** Eksportér kun disse klip (én optagelse) i stedet for hele samlingen. */
+  const [exportScope, setExportScope] = useState<{ ids: string[]; label: string } | null>(null);
 
   const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [phase, setPhase] = useState<ExportPhase | null>(null);
   const [running, setRunning] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [result, setResult] = useState<ExportResult | null>(null);
+  const [results, setResults] = useState<ExportResult[]>([]);
   const [log, setLog] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const playerApi = useRef<PlayerApi | null>(null);
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
 
@@ -114,22 +126,22 @@ export default function App() {
     (window as unknown as { klipsamler: unknown }).klipsamler = { clips, continuityScore, findLinks };
   }, [clips]);
 
-  // Luk ⚙-menuen, når man trykker uden for topbaren.
+  // Luk menuen, når man trykker uden for den.
   useEffect(() => {
-    if (!settingsOpen) return;
+    if (!menuOpen) return;
     const close = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest('.topbar')) setSettingsOpen(false);
+      if (!(e.target as HTMLElement).closest('.menu-wrap')) setMenuOpen(false);
     };
     document.addEventListener('pointerdown', close);
     return () => document.removeEventListener('pointerdown', close);
-  }, [settingsOpen]);
+  }, [menuOpen]);
 
-  // Lås baggrunden, mens trim-vinduet er åbent på telefonen.
+  // Lås baggrunden, mens klip-vinduet er åbent på telefonen.
   useEffect(() => {
-    const open = isMobile && editorOpen && !!selectedId;
+    const open = isMobile && editorOpen && step === 'review';
     document.body.classList.toggle('sheet-open', open);
     return () => document.body.classList.remove('sheet-open');
-  }, [isMobile, editorOpen, selectedId]);
+  }, [isMobile, editorOpen, step]);
 
   // Advar før man lukker fanen og mister sit arbejde.
   useEffect(() => {
@@ -139,6 +151,14 @@ export default function App() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [running]);
+
+  useEffect(() => {
+    if (!clips.length && step !== 'import') setStep('import');
+  }, [clips.length, step]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
 
   const updateClip = useCallback((id: string, patch: Partial<Clip>) => {
     setClips((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
@@ -241,7 +261,7 @@ export default function App() {
       remember(newClips);
       setSeenNotice(newClips.filter((c) => c.seenBefore).length);
       setClips((cs) => (autoSort ? sortChronologically([...cs, ...newClips]) : [...cs, ...newClips]));
-      setSelectedId((id) => id ?? newClips[0]?.id ?? null);
+      setStep('review');
 
       // Trin 2: varighed, opløsning og thumbnail (browser først, ellers FFmpeg).
       await pool(newClips, 3, async (clip) => {
@@ -335,20 +355,6 @@ export default function App() {
     });
   };
 
-  const moveTo = (id: string, targetId: string, where: 'before' | 'after') => {
-    if (id === targetId) return;
-    setClips((cs) => {
-      const moving = cs.find((c) => c.id === id);
-      if (!moving) return cs;
-      const rest = cs.filter((c) => c.id !== id);
-      let idx = rest.findIndex((c) => c.id === targetId);
-      if (idx < 0) return cs;
-      if (where === 'after') idx++;
-      rest.splice(idx, 0, moving);
-      return rest;
-    });
-  };
-
   // ---------- Sektioner og tidsgab ----------
   const thresholdMs = thresholdMin * 60 * 1000;
   const links = useMemo(() => findLinks(clips, (c) => clipDate(c, datePref).ms), [clips, datePref]);
@@ -411,49 +417,138 @@ export default function App() {
   /** Klip, der eksporteres hver for sig og derfor ikke kommer med i den samlede video. */
   const separated = singlesMode === 'separate' ? sureSingleIds : null;
   const mainClips = useMemo(() => (separated ? clips.filter((c) => !separated.has(c.id)) : clips), [clips, separated]);
-
-  const rows = useMemo(() => {
-    const out: Row[] = [];
-    let position = 0;
-    let recordingNo = 0;
-    let lastVisible: Clip | null = null;
-    const pushGap = (c: Clip) => {
-      if (!lastVisible) return;
-      const gap = clipDate(c, datePref).ms - clipDate(lastVisible, datePref).ms;
-      if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
-    };
-    sections.forEach((sec, si) => {
-      const single: Single = groupMode === 'recording' && sec.length === 1 && singleKind(sec[0]);
-      if (separated?.has(sec[0].id)) return; // vises samlet nederst
-      // Pausen mellem to sektioner vises før den nye sektions overskrift.
-      pushGap(sec[0]);
-      if (groupMode !== 'none' && !single) {
-        const label = groupMode === 'recording' ? `Optagelse ${++recordingNo}` : `Sektion ${si + 1}`;
-        out.push({ kind: 'section', key: `s${si}-${sec[0].id}`, index: si, label, clips: sec });
-      }
-      sec.forEach((c, ci) => {
-        if (ci > 0) pushGap(c);
-        out.push({ kind: 'clip', key: c.id, clip: c, position: ++position, single });
-        lastVisible = c;
-      });
-    });
-    if (separated && sureSingles.length) {
-      out.push({ kind: 'singles', key: 'singles', clips: sureSingles });
-      for (const c of sureSingles) out.push({ kind: 'clip', key: c.id, clip: c, position: ++position, single: 'sure' });
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sections, groupMode, datePref, thresholdMs, separated, sureSingles]);
-
   const setIncluded = (ids: Set<string>, included: boolean) =>
     setClips((cs) => cs.map((c) => (ids.has(c.id) && c.status !== 'error' ? { ...c, included } : c)));
 
+  // ---------- Sidepanel: optagelser, sektioner og pauser ----------
+  const timeOf = useCallback((c: Clip) => clipDate(c, datePref).ms, [datePref]);
+  const { sideItems, entries } = useMemo(() => {
+    const items: SidebarItem[] = [];
+    const list: Entry[] = [];
+    let recNo = 0;
+    let last: Clip | null = null;
+    sections.forEach((sec, si) => {
+      if (separated?.has(sec[0].id)) return;
+      if (last) {
+        const gap = timeOf(sec[0]) - timeOf(last);
+        if (gap > thresholdMs) items.push({ type: 'gap', key: `g${sec[0].id}`, ms: gap });
+      }
+      const single = groupMode === 'recording' && sec.length === 1;
+      const kind: Entry['kind'] =
+        groupMode !== 'recording' ? 'section' : single ? (sureSingleIds.has(sec[0].id) ? 'single' : 'unsure') : 'recording';
+      const label =
+        kind === 'recording'
+          ? `Optagelse ${++recNo}`
+          : kind === 'section'
+            ? groupMode === 'none'
+              ? 'Alle klip'
+              : groupMode === 'day'
+                ? fmtDay(timeOf(sec[0])).replace(/^./, (ch) => ch.toUpperCase())
+                : `Sektion ${si + 1}`
+            : 'Enkeltklip';
+      const entry: Entry = { key: sec[0].id, kind, label, clips: sec };
+      items.push({ type: 'entry', entry });
+      list.push(entry);
+      last = sec[sec.length - 1];
+    });
+    return { sideItems: items, entries: list };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections, separated, groupMode, thresholdMs, timeOf, sureSingleIds]);
+
+  const separatedClips = separated ? sureSingles : null;
+  const activeEntry: Entry | null = useMemo(() => {
+    const sep = separatedClips?.find((c) => c.id === selectedId);
+    if (sep) return { key: `single-${sep.id}`, kind: 'single', label: 'Enkeltklip', clips: [sep] };
+    return entries.find((e) => e.clips.some((c) => c.id === selectedId)) ?? entries[0] ?? null;
+  }, [entries, separatedClips, selectedId]);
+
+  // Sørg for, at der altid er valgt et klip i den aktive optagelse.
+  useEffect(() => {
+    if (activeEntry && !activeEntry.clips.some((c) => c.id === selectedId)) setSelectedId(activeEntry.clips[0].id);
+  }, [activeEntry, selectedId]);
+
+  const selectedIndex = clips.findIndex((c) => c.id === selectedId);
+  const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
+  const loadingCount = clips.filter((c) => c.status === 'loading').length;
+  const recordingsCount = entries.filter((e) => e.kind === 'recording').length;
+  const unsure = groupMode === 'recording' ? singles.filter((c) => !sureSingleIds.has(c.id)) : [];
+  const anyManualOrder = useMemo(() => {
+    for (let i = 1; i < clips.length; i++) if (timeOf(clips[i]) < timeOf(clips[i - 1])) return true;
+    return false;
+  }, [clips, timeOf]);
+  const mainIncluded = mainClips.filter((c) => c.included);
+  const summary =
+    groupMode === 'recording'
+      ? `${recordingsCount} · ${formatDuration(mainIncluded.reduce((a, c) => a + trimmedDuration(c), 0))}`
+      : `${entries.length} · ${formatDuration(mainIncluded.reduce((a, c) => a + trimmedDuration(c), 0))}`;
+
   // ---------- Eksport ----------
-  const runExport = async (subset: Clip[] | null, label: string) => {
-    const list = (subset ?? mainClips).filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
-    if (!list.length) return;
+  const exportMain = useMemo(
+    () => (exportScope ? clips.filter((c) => exportScope.ids.includes(c.id)) : mainClips).filter(includable),
+    [clips, mainClips, exportScope],
+  );
+  const exportSingles = useMemo(() => (exportScope || !separated ? [] : sureSingles.filter(includable)), [exportScope, separated, sureSingles]);
+  const exportDescription = (() => {
+    const n = exportMain.length;
+    if (exportScope || groupMode !== 'recording') return `${n} klip · én MP4`;
+    const rec = entries.filter((e) => e.kind === 'recording' && e.clips.some(includable)).length;
+    const loose = entries.filter((e) => e.kind !== 'recording' && e.clips.some(includable)).length;
+    const parts = [rec && `${rec} ${rec === 1 ? 'optagelse' : 'optagelser'}`, loose && `${loose} enkeltklip`].filter(Boolean).join(' + ');
+    return `${parts ? parts + ' · ' : ''}${n} klip · én MP4`;
+  })();
+
+  /** Hvert enkeltklip som sin egen fil. Utrimmede klip bruges som de er (hurtigt og uden kvalitetstab). */
+  const buildSingles = async (list: Clip[], signal: AbortSignal): Promise<ExportResult> => {
+    const files: File[] = [];
+    const used = new Set<string>();
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (signal.aborted) throw new CancelledError();
+      const trimmed = c.trimStart > 0.0005 || c.trimEnd != null;
+      const report = (r: number, message: string) =>
+        setProgress({ ratio: (i + r) / list.length, step: 'encoding', message: `Enkeltklip ${i + 1} af ${list.length}: ${message}` });
+      let blob: Blob = c.file;
+      let ext = c.name.match(/\.[a-z0-9]{2,4}$/i)?.[0].toLowerCase() ?? '.mp4';
+      if (trimmed) {
+        blob = await exportVideo({ clips: [c], settings, signal, onProgress: (pr) => report(pr.ratio, pr.message) });
+        ext = '.mp4';
+      } else report(1, 'bruges som det er');
+      const ms = timeOf(c);
+      const base = stampOf(ms);
+      let name = base + ext;
+      for (let n = 2; used.has(name); n++) name = `${base}-${n}${ext}`;
+      used.add(name);
+      files.push(new File([blob], name, { type: blob.type || 'video/mp4', lastModified: ms }));
+    }
+    const out = files.length === 1 ? files[0] : await createZip(files.map((f) => ({ name: f.name, blob: f, mtime: f.lastModified })));
+    return {
+      blob: out,
+      url: URL.createObjectURL(out),
+      size: out.size,
+      fileName: files.length === 1 ? files[0].name : `enkeltklip-${stampOf(timeOf(list[0])).slice(0, 10)}.zip`,
+      label: 'Enkeltklip hver for sig',
+      clipCount: files.length,
+      files: files.length > 1 ? files : undefined,
+    };
+  };
+
+  const clearResults = () => {
+    results.forEach((r) => URL.revokeObjectURL(r.url));
+    setResults([]);
+    setProgress(null);
+    setPhase(null);
+    setExportError(null);
+  };
+
+  const runExport = async () => {
+    const mainList = exportMain;
+    const singleList = exportSingles;
+    if (!mainList.length && !singleList.length) return;
+    clearResults();
     abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
     setRunning(true);
+    setLog([]);
     const wake = await keepScreenOn();
     let wentToBackground = false;
     const onVisibility = () => {
@@ -461,27 +556,27 @@ export default function App() {
       else void wake.reacquire();
     };
     document.addEventListener('visibilitychange', onVisibility);
-    setExportError(null);
-    setLog([]);
-    if (result) URL.revokeObjectURL(result.url);
-    setResult(null);
     try {
-      const blob = await exportVideo({
-        clips: list,
-        settings,
-        onProgress: setProgress,
-        signal: abortRef.current.signal,
-      });
-      const first = clipDate(list[0], datePref).ms;
-      const stamp = new Date(first).toISOString().slice(0, 10);
-      setResult({
-        blob,
-        url: URL.createObjectURL(blob),
-        size: blob.size,
-        fileName: `samlet-${stamp}${subset ? '-sektion' : ''}.mp4`,
-        label,
-        clipCount: list.length,
-      });
+      const out: ExportResult[] = [];
+      if (mainList.length) {
+        setPhase('main');
+        const blob = await exportVideo({ clips: mainList, settings, onProgress: setProgress, signal });
+        out.push({
+          blob,
+          url: URL.createObjectURL(blob),
+          size: blob.size,
+          fileName: `samlet-${stampOf(timeOf(mainList[0])).slice(0, 10)}${exportScope ? '-optagelse' : ''}.mp4`,
+          label: exportScope?.label ?? 'Hele samlingen',
+          clipCount: mainList.length,
+        });
+      }
+      if (singleList.length) {
+        setPhase('singles');
+        setProgress({ ratio: 0, step: 'encoding', message: 'Pakker enkeltklip…' });
+        out.push(await buildSingles(singleList, signal));
+      }
+      setResults(out);
+      setProgress({ ratio: 1, step: 'done', message: 'Færdig' });
     } catch (err) {
       setProgress(null);
       if (!(err instanceof CancelledError)) {
@@ -492,7 +587,7 @@ export default function App() {
                 'Start den igen, og bliv på siden til den er færdig.\n\n' + msg
             : msg,
         );
-      }
+      } else setPhase(null);
     } finally {
       document.removeEventListener('visibilitychange', onVisibility);
       wake.release();
@@ -501,152 +596,94 @@ export default function App() {
     }
   };
 
-  /** Eksporterer hvert klip som sin egen video. Utrimmede klip bruges som de er (hurtigt og uden kvalitetstab). */
-  const runSeparate = async (subset: Clip[]) => {
-    const list = subset.filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
-    if (!list.length) return;
-    abortRef.current = new AbortController();
-    const signal = abortRef.current.signal;
-    setRunning(true);
-    const wake = await keepScreenOn();
-    setExportError(null);
-    setLog([]);
-    if (result) URL.revokeObjectURL(result.url);
-    setResult(null);
-    try {
-      const files: File[] = [];
-      const used = new Set<string>();
-      for (let i = 0; i < list.length; i++) {
-        const c = list[i];
-        if (signal.aborted) throw new CancelledError();
-        const trimmed = c.trimStart > 0.0005 || c.trimEnd != null;
-        const step = (r: number, message: string) =>
-          setProgress({ ratio: (i + r) / list.length, step: 'encoding', message: `Klip ${i + 1} af ${list.length}: ${message}` });
-        let blob: Blob = c.file;
-        let ext = c.name.match(/\.[a-z0-9]{2,4}$/i)?.[0].toLowerCase() ?? '.mp4';
-        if (trimmed) {
-          blob = await exportVideo({
-            clips: [c],
-            settings,
-            signal,
-            onProgress: (p) => step(p.ratio, p.message),
-          });
-          ext = '.mp4';
-        } else step(1, 'bruges som det er');
-        const ms = clipDate(c, datePref).ms;
-        const d = new Date(ms);
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const base = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
-        let name = base + ext;
-        for (let n = 2; used.has(name); n++) name = `${base}-${n}${ext}`;
-        used.add(name);
-        files.push(new File([blob], name, { type: blob.type || 'video/mp4', lastModified: ms }));
-      }
-      setProgress({ ratio: 0.99, step: 'joining', message: 'Pakker filerne…' });
-      const out =
-        files.length === 1 ? files[0] : await createZip(files.map((f) => ({ name: f.name, blob: f, mtime: f.lastModified })));
-      const stamp = new Date(clipDate(list[0], datePref).ms).toISOString().slice(0, 10);
-      setProgress({ ratio: 1, step: 'done', message: 'Færdig' });
-      setResult({
-        blob: out,
-        url: URL.createObjectURL(out),
-        size: out.size,
-        fileName: files.length === 1 ? files[0].name : `enkeltklip-${stamp}.zip`,
-        label: 'Enkeltklip hver for sig',
-        clipCount: files.length,
-        files: files.length > 1 ? files : undefined,
-      });
-    } catch (err) {
-      setProgress(null);
-      if (!(err instanceof CancelledError)) setExportError(err instanceof Error ? err.message : String(err));
-    } finally {
-      wake.release();
-      setRunning(false);
-      abortRef.current = null;
-    }
-  };
-
-  // ---------- Drag-and-drop ----------
+  // ---------- Visning ----------
   const isFileDrag = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const canGo = (s: Step) => !running && (s === 'import' || clips.length > 0);
+  const stepIndex = STEPS.findIndex(([s]) => s === step);
+  const activeClips = activeEntry?.clips ?? [];
+  const activeIncluded = activeClips.filter(includable);
+  const frame = targetSize(activeIncluded.length ? activeIncluded : activeClips, settings);
+  const activeAll = activeClips.length > 0 && activeClips.every((c) => c.included);
+  const isSeparatedActive = !!activeEntry && activeEntry.key.startsWith('single-');
+  const activeMs = activeClips[0] ? timeOf(activeClips[0]) : 0;
+  const activeDur = activeIncluded.reduce((a, c) => a + trimmedDuration(c), 0);
+  const posInEntry = selected ? activeClips.findIndex((c) => c.id === selected.id) : -1;
 
-  const onCardDragOver = (e: DragEvent, id: string) => {
-    if (!dragId) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const where = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    if (dropTarget?.id !== id || dropTarget.where !== where) setDropTarget({ id, where });
-  };
+  const openFiles = () => fileInput.current?.click();
 
-  // Flyt klip med fingeren: hold på ⋮⋮-håndtaget og træk (HTML5 drag-and-drop virker ikke med touch).
-  const startTouchDrag = (e: ReactPointerEvent, id: string) => {
-    if (e.pointerType === 'mouse') return;
-    e.preventDefault();
-    e.stopPropagation();
-    setDragId(id);
-    let target: { id: string; where: 'before' | 'after' } | null = null;
-    let x = e.clientX;
-    let y = e.clientY;
-    const find = () => {
-      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-clip-id]');
-      const tid = el?.dataset.clipId;
-      if (!el || !tid || tid === id) return;
-      const r = el.getBoundingClientRect();
-      const where = y < r.top + r.height / 2 ? 'before' : 'after';
-      if (target?.id !== tid || target.where !== where) {
-        target = { id: tid, where };
-        setDropTarget(target);
-      }
-    };
-    // Rul automatisk, når fingeren er tæt på kanten af skærmen.
-    let raf = 0;
-    const loop = () => {
-      const edge = 90;
-      if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 6));
-      else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 6));
-      find();
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    const move = (ev: PointerEvent) => {
-      x = ev.clientX;
-      y = ev.clientY;
-      ev.preventDefault();
-    };
-    const end = (ev: PointerEvent) => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-      window.removeEventListener('pointercancel', end);
-      if (ev.type === 'pointerup' && target) moveTo(id, target.id, target.where);
-      setDragId(null);
-      setDropTarget(null);
-    };
-    window.addEventListener('pointermove', move, { passive: false });
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-  };
+  const inspector =
+    selected && posInEntry >= 0 ? (
+      <Inspector
+        clip={selected}
+        position={posInEntry + 1}
+        count={activeClips.length}
+        datePref={datePref}
+        onChange={(patch) => updateClip(selected.id, patch)}
+        // Efter næste render, så afspilleren kender den nye trim.
+        onPreview={(t, play) => requestAnimationFrame(() => playerApi.current?.seek(selected.id, t, play))}
+        link={
+          groupMode === 'recording' && selectedIndex > 0 && !isSeparatedActive
+            ? { linked: isLinked(clips[selectedIndex - 1], selected), onChange: (v) => setLinked(clips[selectedIndex - 1], selected, v) }
+            : undefined
+        }
+        single={groupMode === 'recording' && activeClips.length === 1 ? singleKind(selected) : false}
+        onMove={(d) => moveClip(selected.id, d)}
+        canMoveUp={selectedIndex > 0}
+        canMoveDown={selectedIndex < clips.length - 1}
+        onRemove={() => removeClip(selected.id)}
+        onClose={isMobile ? () => setEditorOpen(false) : undefined}
+      />
+    ) : null;
 
-  const previewClips = useMemo(() => {
-    const ids = preview?.ids ? new Set(preview.ids) : null;
-    return (ids ? clips : mainClips).filter(
-      (c) => c.included && c.status !== 'error' && c.status !== 'loading' && (!ids || ids.has(c.id)),
-    );
-  }, [clips, mainClips, preview]);
-  const previewSize = targetSize(previewClips, settings);
-
-  const selectedIndex = clips.findIndex((c) => c.id === selectedId);
-  const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
-  const includedCount = clips.filter((c) => c.included).length;
-  const anyManualOrder = useMemo(() => {
-    for (let i = 1; i < clips.length; i++)
-      if (clipDate(clips[i], datePref).ms < clipDate(clips[i - 1], datePref).ms) return true;
-    return false;
-  }, [clips, datePref]);
+  const notices = (
+    <div className="notices">
+      {zipStatus && step !== 'import' && (
+        <div className="notice" role="status">
+          <span>
+            <span className="spinner" aria-hidden /> {zipStatus}
+          </span>
+        </div>
+      )}
+      {importNotes.length > 0 && !zipStatus && (
+        <div className="notice">
+          <span>{importNotes.join(' · ')}</span>
+          <button className="text-btn" onClick={() => setImportNotes([])}>
+            Luk
+          </button>
+        </div>
+      )}
+      {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
+        <div className="notice info">
+          <span>
+            <strong>{seenNotice}</strong> klip er importeret før. Vil du kun beholde de nye?
+          </span>
+          <span className="btn-row">
+            <button className="btn primary small" onClick={removeSeen}>
+              Fjern dem
+            </button>
+            <button className="text-btn" onClick={() => setSeenNotice(0)}>
+              Behold
+            </button>
+          </span>
+        </div>
+      )}
+      {importErrors.length > 0 && (
+        <div className="notice warn">
+          <span>
+            {importErrors.length} {importErrors.length === 1 ? 'fil blev' : 'filer blev'} sprunget over: {importErrors.slice(0, 3).join(' · ')}
+            {importErrors.length > 3 ? ' …' : ''}
+          </span>
+          <button className="text-btn" onClick={() => setImportErrors([])}>
+            Luk
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div
-      className={`app ${fileDrag ? 'file-drag' : ''}`}
+      className={`app step-${step} ${fileDrag ? 'file-drag' : ''}`}
       onDragOver={(e) => {
         if (isFileDrag(e)) {
           e.preventDefault();
@@ -666,423 +703,254 @@ export default function App() {
     >
       <header className="topbar">
         <div className="brand">
-          <span className="logo">🎬</span>
-          <div>
-            <h1>Klipsamler</h1>
-            <p className="muted small tagline">Alt foregår lokalt i din browser – intet bliver uploadet.</p>
-          </div>
+          <Logo />
+          <span>Klipsamler</span>
         </div>
-        <div className="toolbar">
-          <button className="primary" onClick={() => fileInput.current?.click()}>
-            + Tilføj{isMobile ? '' : ' klip'}
-          </button>
-          <button
-            className={`settings-toggle ${settingsOpen ? 'on' : ''}`}
-            onClick={() => setSettingsOpen((o) => !o)}
-            aria-expanded={settingsOpen}
-            aria-label="Indstillinger for sortering og opdeling"
-          >
-            ⚙{anyManualOrder ? ' •' : ''}
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`), '.zip', 'application/zip'].join(',')}
-            hidden
-            onChange={(e) => {
-              if (e.target.files) void addFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <div className={`settings ${settingsOpen ? 'open' : ''}`}>
-          <label>
-            Tidsgab over
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              value={thresholdMin}
-              onChange={(e) => setThresholdMin(Math.max(1, Number(e.target.value) || 1))}
-              className="narrow"
-            />
-            min
-          </label>
-          <div className="chips" role="group" aria-label="Tærskel-forvalg">
-            {[5, 15, 60].map((m) => (
-              <button key={m} className={thresholdMin === m ? 'chip on' : 'chip'} onClick={() => setThresholdMin(m)}>
-                {m < 60 ? `${m} min` : '1 t'}
+        <nav className="stepper" aria-label="Trin">
+          {STEPS.map(([s, label], i) => {
+            const state = i < stepIndex ? 'done' : i === stepIndex ? 'current' : 'todo';
+            return (
+              <button
+                key={s}
+                className={`step ${state}`}
+                onClick={() => canGo(s) && setStep(s)}
+                disabled={!canGo(s) || state === 'current'}
+                aria-current={state === 'current' ? 'step' : undefined}
+              >
+                <span className="step-num">{state === 'done' ? <Check /> : i + 1}</span>
+                <span className="step-label">{label}</span>
               </button>
-            ))}
-          </div>
-          <label>
-            Opdel i
-            <select
-              value={groupMode}
-              onChange={(e) => {
-                const mode = e.target.value as GroupMode;
-                setGroupMode(mode);
-                if (mode === 'recording') setClips((cs) => arrange(cs));
-              }}
-            >
-              <option value="recording">Sammenhængende optagelser</option>
-              <option value="gap">Sektioner ved tidsgab</option>
-              <option value="day">Dage</option>
-              <option value="none">Ingen opdeling</option>
-            </select>
-          </label>
-          <label>
-            Tidsstempel
-            <select value={datePref} onChange={(e) => setDatePref(e.target.value as DatePreference)}>
-              <option value="auto">Automatisk</option>
-              <option value="metadata">Videometadata</option>
-              <option value="filename">Filnavn</option>
-              <option value="modified">Fil ændret</option>
-            </select>
-          </label>
-          <button
-            onClick={() => setClips((cs) => (groupMode === 'recording' ? arrange(cs) : sortChronologically(cs)))}
-            disabled={clips.length < 2}
-          >
-            ⇅ Sortér kronologisk{anyManualOrder ? ' •' : ''}
-          </button>
-          <label className="check">
-            <input type="checkbox" checked={autoSort} onChange={(e) => setAutoSort(e.target.checked)} /> Sortér ved import
-          </label>
-          <button className="link" onClick={forgetHistory} title="Glem hvilke klip der er importeret i tidligere sessioner">
-            Glem importhistorik
-          </button>
-          {clips.length > 0 && (
-            <button className="link danger" onClick={clearAll} disabled={running}>
-              Ryd alt
-            </button>
-          )}
-          </div>
-        </div>
-      </header>
-
-      {zipStatus && (
-        <div className="notice banner" role="status">
-          <span>
-            <span className="spinner inline" aria-hidden /> {zipStatus}
+            );
+          })}
+        </nav>
+        <div className="top-right">
+          <span className="privacy">
+            <Lock /> Alt sker i din browser
           </span>
-        </div>
-      )}
-      {importNotes.length > 0 && !zipStatus && (
-        <div className="notice banner">
-          <span>📦 {importNotes.join(' · ')}</span>
-          <button className="link" onClick={() => setImportNotes([])}>
-            Luk
-          </button>
-        </div>
-      )}
-      {groupMode === 'recording' &&
-        singlesMode === 'ask' &&
-        sureSingles.length > 0 &&
-        !clips.some((c) => c.status === 'loading') && (
-          <div className="notice info banner singles-ask" role="alertdialog" aria-label="Enkeltklip">
-            <span>
-              <strong>
-                {sureSingles.length} {sureSingles.length === 1 ? 'klip hænger' : 'klip hænger'}
-              </strong>{' '}
-              med sikkerhed ikke sammen med andre klip. Vil du samle {sureSingles.length === 1 ? 'det' : 'dem'} i en
-              eksport for sig, hvor hvert klip bliver sin egen video?
-            </span>
-            <span className="banner-actions">
-              <button className="small-btn primary" onClick={() => setSinglesMode('separate')}>
-                Ja, hver for sig
-              </button>
-              <button className="small-btn" onClick={() => setSinglesMode('included')}>
-                Nej, med i den samlede video
-              </button>
-            </span>
-          </div>
-        )}
-
-      {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
-        <div className="notice info banner">
-          <span>
-            <strong>{seenNotice}</strong> klip er importeret før (markeret med
-            "set før"). Vil du kun se de nye?
-          </span>
-          <span className="banner-actions">
-            <button className="small-btn primary" onClick={removeSeen}>
-              Fjern dem fra listen
+          <div className="menu-wrap">
+            <button className="icon-btn" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-label="Indstillinger">
+              <More />
+              {anyManualOrder && <span className="dot" aria-hidden />}
             </button>
-            <button className="link" onClick={() => setSeenNotice(0)}>
-              Behold
-            </button>
-          </span>
-        </div>
-      )}
-      {importErrors.length > 0 && (
-        <div className="notice warn banner">
-          <span>
-            {importErrors.length} fil(er) blev sprunget over: {importErrors.slice(0, 4).join(' · ')}
-            {importErrors.length > 4 ? ' …' : ''}
-          </span>
-          <button className="link" onClick={() => setImportErrors([])}>
-            Luk
-          </button>
-        </div>
-      )}
-
-      {clips.length === 0 ? (
-        <main className="empty">
-          <div className="dropzone" onClick={() => fileInput.current?.click()} role="button" tabIndex={0}>
-            <div className="dropzone-icon">⬇</div>
-            <h2>{isTouch ? 'Tryk for at vælge videoklip' : 'Træk dine videoklip herind'}</h2>
-            <p>eller klik for at vælge filer (.mp4, .mov m.fl.) – du kan vælge mange på én gang.</p>
-            <p className="muted">
-              📦 Du kan også trække <strong>ZIP-filen fra Snapchats "Download my data"</strong> direkte herind –
-              videoerne pakkes ud lokalt, og klip du har importeret før bliver markeret.
-            </p>
-            <ol className="steps muted">
-              <li>Klippene sorteres efter optagelsestid, og pauser markeres.</li>
-              <li>Tjek, sortér, fravælg og trim hvert klip.</li>
-              <li>Saml dem til én MP4 – uden at noget forlader din computer.</li>
-            </ol>
-          </div>
-        </main>
-      ) : (
-        <main className="workspace">
-          <section className="list-col" aria-label="Klip">
-            <div className="list-head">
-              <span>
-                <strong>{clips.length}</strong> klip · <strong>{includedCount}</strong> med ·{' '}
-                {formatDuration(clips.filter((c) => c.included).reduce((a, c) => a + trimmedDuration(c), 0))}
-                {groupMode === 'recording'
-                  ? ` · ${sections.length - singles.length} optagelser · ${singles.length} enkeltklip` +
-                    (singles.length > sureSingles.length ? ` (${singles.length - sureSingles.length} usikre)` : '')
-                  : groupMode !== 'none' && ` · ${sections.length} ${sections.length === 1 ? 'sektion' : 'sektioner'}`}
-              </span>
-              <span className="muted small">Træk i kortene eller brug ▲▼ for at ændre rækkefølgen</span>
-            </div>
-            <ul className="clip-list">
-              {rows.map((row) => {
-                if (row.kind === 'section') {
-                  const secClips = row.clips;
-                  const inc = secClips.filter((c) => c.included);
-                  const a = clipDate(secClips[0], datePref).ms;
-                  const b = clipDate(secClips[secClips.length - 1], datePref).ms;
-                  const ids = new Set(secClips.map((c) => c.id));
-                  return (
-                    <li key={row.key} className="section-head">
-                      <div>
-                        <strong>{row.label}</strong> · {fmtDay(a)}
-                        <div className="muted small">
-                          {fmtTime(a)}
-                          {!sameDay(a, b) ? ` – ${fmtDay(b)} ${fmtTime(b)}` : ` – ${fmtTime(b)}`} · {inc.length}/
-                          {secClips.length} klip med · {formatDuration(inc.reduce((s, c) => s + trimmedDuration(c), 0))}
-                        </div>
-                      </div>
-                      <div className="section-actions">
-                        <button
-                          className="small-btn primary"
-                          disabled={!inc.some((c) => c.status !== 'loading' && c.status !== 'error')}
-                          onClick={() =>
-                            setPreview({
-                              ids: secClips.map((c) => c.id),
-                              label: `${row.label} · ${fmtDay(a)}`,
-                              sectionIndex: row.index,
-                            })
-                          }
-                          title="Afspil sektionens klip efter hinanden"
-                        >
-                          ▶ Se {groupMode === 'recording' ? 'optagelse' : 'sektion'}
-                        </button>
-                        <button className="link" onClick={() => setIncluded(ids, true)}>
-                          Medtag alle
-                        </button>
-                        <button className="link" onClick={() => setIncluded(ids, false)}>
-                          Fravælg alle
-                        </button>
-                        <button
-                          className="small-btn"
-                          disabled={running || !inc.length || secClips.some((c) => c.status === 'loading')}
-                          onClick={() => void runExport(secClips, `${row.label} (${fmtDay(a)})`)}
-                          title="Eksportér kun klippene i denne sektion"
-                        >
-                          Eksportér
-                        </button>
-                      </div>
-                    </li>
-                  );
-                }
-                if (row.kind === 'singles') {
-                  const inc = row.clips.filter((c) => c.included && c.status !== 'error');
-                  const ids = new Set(row.clips.map((c) => c.id));
-                  return (
-                    <li key={row.key} className="section-head singles-head">
-                      <div>
-                        <strong>Enkeltklip · hver for sig</strong>
-                        <div className="muted small">
-                          {inc.length}/{row.clips.length} klip med · bliver separate videoer i én download, ikke en del af
-                          den samlede video
-                        </div>
-                      </div>
-                      <div className="section-actions">
-                        <button
-                          className="small-btn primary"
-                          disabled={running || !inc.length}
-                          onClick={() => void runSeparate(row.clips)}
-                          title="Hvert klip bliver sin egen videofil"
-                        >
-                          Eksportér {inc.length} hver for sig
-                        </button>
-                        <button className="link" onClick={() => setIncluded(ids, true)}>
-                          Medtag alle
-                        </button>
-                        <button className="link" onClick={() => setIncluded(ids, false)}>
-                          Fravælg alle
-                        </button>
-                        <button className="link" onClick={() => setSinglesMode('included')}>
-                          Flyt til den samlede video
-                        </button>
-                      </div>
-                    </li>
-                  );
-                }
-                if (row.kind === 'gap') {
-                  return (
-                    <li key={row.key} className={`gap ${row.ms < 0 ? 'back' : ''}`} aria-label="Tidsgab">
-                      <span>
-                        {row.ms < 0
-                          ? `↺ ${formatGap(row.ms)} tidligere end forrige klip (manuel rækkefølge)`
-                          : `⏱ ${formatGap(row.ms)} pause`}
-                      </span>
-                    </li>
-                  );
-                }
-                const c = row.clip;
-                const idx = clips.indexOf(c);
-                return (
-                  <ClipCard
-                    key={row.key}
-                    clip={c}
-                    position={row.position}
-                    single={row.single}
-                    selected={c.id === selectedId}
-                    isFirst={idx === 0}
-                    isLast={idx === clips.length - 1}
-                    datePref={datePref}
-                    dragOver={dropTarget?.id === c.id && dragId !== c.id ? dropTarget.where : null}
-                    onSelect={() => {
-                      setSelectedId(c.id);
-                      if (isMobile) setEditorOpen(true);
+            {menuOpen && (
+              <div className="menu" role="menu">
+                <button className="btn" onClick={() => { setMenuOpen(false); openFiles(); }}>
+                  <Plus /> Tilføj flere klip
+                </button>
+                <label>
+                  Opdel efter
+                  <select
+                    value={groupMode}
+                    onChange={(e) => {
+                      const mode = e.target.value as GroupMode;
+                      setGroupMode(mode);
+                      if (mode === 'recording') setClips((cs) => arrange(cs));
                     }}
-                    draggable={!isTouch}
-                    dragging={dragId === c.id}
-                    onHandlePointerDown={(e) => startTouchDrag(e, c.id)}
-                    onToggle={() => updateClip(c.id, { included: !c.included })}
-                    onMove={(d) => moveClip(c.id, d)}
-                    onRemove={() => removeClip(c.id)}
-                    onDragStart={(e) => {
-                      setDragId(c.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', c.id);
-                    }}
-                    onDragOver={(e) => onCardDragOver(e, c.id)}
-                    onDrop={(e) => {
-                      if (!dragId) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      moveTo(dragId, c.id, dropTarget?.where ?? 'before');
-                      setDragId(null);
-                      setDropTarget(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragId(null);
-                      setDropTarget(null);
-                    }}
-                  />
-                );
-              })}
-            </ul>
-            <button className="add-more" onClick={() => fileInput.current?.click()}>
-              + Tilføj flere klip eller ZIP-filer (eller træk dem herind)
-            </button>
-          </section>
-
-          <section className="side-col">
-            {selected && (!isMobile || editorOpen) && (
-              <div className={isMobile ? 'sheet' : 'editor-wrap'} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile || undefined}>
-              <TrimEditor
-                link={
-                  groupMode === 'recording' && selectedIndex > 0
-                    ? {
-                        linked: isLinked(clips[selectedIndex - 1], selected),
-                        onChange: (v) => setLinked(clips[selectedIndex - 1], selected, v),
-                      }
-                    : undefined
-                }
-                onClose={isMobile ? () => setEditorOpen(false) : undefined}
-                clip={selected}
-                index={selectedIndex}
-                count={clips.length}
-                datePref={datePref}
-                onChange={(patch) => updateClip(selected.id, patch)}
-                onSelectOffset={(o) => {
-                  const next = clips[selectedIndex + o];
-                  if (next) setSelectedId(next.id);
-                }}
-              />
+                  >
+                    <option value="recording">Sammenhængende optagelser</option>
+                    <option value="gap">Pauser i tid</option>
+                    <option value="day">Dage</option>
+                    <option value="none">Ingen opdeling</option>
+                  </select>
+                </label>
+                <label>
+                  Vis pause, når der er over
+                  <span className="inline-field">
+                    <input type="number" min={1} max={1440} value={thresholdMin} onChange={(e) => setThresholdMin(Math.max(1, Number(e.target.value) || 1))} />
+                    min
+                  </span>
+                </label>
+                <label>
+                  Tidsstempel fra
+                  <select value={datePref} onChange={(e) => setDatePref(e.target.value as DatePreference)}>
+                    <option value="auto">Automatisk</option>
+                    <option value="metadata">Videometadata</option>
+                    <option value="filename">Filnavn</option>
+                    <option value="modified">Fil ændret</option>
+                  </select>
+                </label>
+                <button
+                  className="btn"
+                  onClick={() => setClips((cs) => (groupMode === 'recording' ? arrange(cs) : sortChronologically(cs)))}
+                  disabled={clips.length < 2}
+                >
+                  Sortér efter tid igen{anyManualOrder ? ' •' : ''}
+                </button>
+                <label className="check">
+                  <input type="checkbox" checked={autoSort} onChange={(e) => setAutoSort(e.target.checked)} /> Sortér ved import
+                </label>
+                <hr />
+                <button className="text-btn" onClick={forgetHistory}>
+                  Glem importhistorik
+                </button>
+                {clips.length > 0 && (
+                  <button className="text-btn danger" onClick={() => { setMenuOpen(false); clearAll(); }} disabled={running}>
+                    Ryd alle klip
+                  </button>
+                )}
               </div>
             )}
-            <ExportPanel
-              clips={mainClips}
-              isMobile={isTouch}
-              settings={settings}
-              onSettings={setSettings}
-              progress={progress}
-              running={running}
-              error={exportError}
-              result={result}
-              log={log}
-              onExport={() => void runExport(null, 'Hele samlingen')}
-              onPreview={() => setPreview({ ids: null, label: 'Hele samlingen' })}
-              onCancel={() => abortRef.current?.abort()}
-              onDismissResult={() => {
-                if (result) URL.revokeObjectURL(result.url);
-                setResult(null);
-                setProgress(null);
-              }}
-            />
-          </section>
-        </main>
-      )}
-
-      {preview && (
-        <SequencePreview
-          clips={previewClips}
-          title={preview.label}
-          width={previewSize.w}
-          height={previewSize.h}
-          fill={settings.fit === 'fill'}
-          onClose={() => setPreview(null)}
-          exportDisabled={running || clips.some((c) => c.status === 'loading' && (!preview.ids || preview.ids.includes(c.id)))}
-          onExport={() => {
-            const subset = preview.ids ? clips.filter((c) => preview.ids!.includes(c.id)) : null;
-            const label = preview.ids ? preview.label : 'Hele samlingen';
-            setPreview(null);
-            void runExport(subset, label);
-            requestAnimationFrame(() => document.querySelector('.export')?.scrollIntoView({ behavior: 'smooth' }));
-          }}
-          onEdit={(id) => {
-            setPreview(null);
-            setSelectedId(id);
-            if (isMobile) setEditorOpen(true);
-            else
-              requestAnimationFrame(() =>
-                document.querySelector(`[data-clip-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
-              );
+          </div>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`), '.zip', 'application/zip'].join(',')}
+          hidden
+          onChange={(e) => {
+            if (e.target.files) void addFiles(e.target.files);
+            e.target.value = '';
           }}
         />
+      </header>
+
+      {step === 'import' && (
+        <>
+          {notices}
+          <ImportStep isTouch={isTouch} onPick={openFiles} busy={zipStatus} existing={clips.length} onContinue={() => setStep('review')} />
+        </>
+      )}
+
+      {step === 'review' && (
+        <div className="studio">
+          <Sidebar
+            heading={groupMode === 'recording' ? 'Optagelser' : groupMode === 'day' ? 'Dage' : 'Sektioner'}
+            summary={summary}
+            items={sideItems}
+            activeKey={activeEntry?.key ?? null}
+            onSelect={(e) => setSelectedId(e.clips[0].id)}
+            datePref={datePref}
+            separated={separatedClips}
+            selectedId={selectedId}
+            onSelectClip={(id) => setSelectedId(id)}
+            onUnseparate={() => setSinglesMode('included')}
+            ask={
+              groupMode === 'recording' && singlesMode === 'ask' && sureSingles.length > 0 && !loadingCount
+                ? { count: sureSingles.length, onYes: () => setSinglesMode('separate'), onNo: () => setSinglesMode('included') }
+                : null
+            }
+            loading={loadingCount ? { done: clips.length - loadingCount, total: clips.length } : null}
+            unsure={unsure}
+          />
+          <div className="studio-main">
+            {notices}
+            {activeEntry && (
+              <Player
+                key={activeEntry.key}
+                api={playerApi}
+                clips={activeClips}
+                currentId={selectedId}
+                onCurrentChange={setSelectedId}
+                joinAt={
+                  groupMode === 'recording' && !isSeparatedActive
+                    ? (i) => ({ linked: isLinked(activeClips[i - 1], activeClips[i]), toggle: () => setLinked(activeClips[i - 1], activeClips[i], false) })
+                    : undefined
+                }
+                width={frame.w}
+                height={frame.h}
+                fill={settings.fit === 'fill'}
+                title={activeEntry.label}
+                subtitle={
+                  <>
+                    {shortDay.format(activeMs)} · {fmtTime(activeMs)}
+                    {!sameDay(activeMs, timeOf(activeClips[activeClips.length - 1])) ? ' →' : ''} · {activeClips.length} klip ·{' '}
+                    {formatDuration(activeDur)}
+                  </>
+                }
+                actions={
+                  <>
+                    <label className="pill-toggle">
+                      <input
+                        type="checkbox"
+                        className="switch"
+                        checked={activeAll}
+                        onChange={() => setIncluded(new Set(activeClips.map((c) => c.id)), !activeAll)}
+                      />
+                      Med i videoen
+                    </label>
+                    {!isSeparatedActive && activeClips.length > 1 && (
+                      <button
+                        className="btn small"
+                        disabled={!activeIncluded.length || running}
+                        onClick={() => {
+                          setExportScope({ ids: activeClips.map((c) => c.id), label: `${activeEntry.label} (${shortDay.format(activeMs)})` });
+                          setStep('export');
+                        }}
+                      >
+                        Eksportér kun denne
+                      </button>
+                    )}
+                  </>
+                }
+                footer={
+                  <>
+                    <span className="legend muted small">
+                      {groupMode === 'recording' && activeClips.length > 1 && !isMobile && (
+                        <>
+                          <span className="join on static" aria-hidden>
+                            <Check size={10} />
+                          </span>
+                          Glidende overgang · klik på den for at dele op
+                        </>
+                      )}
+                    </span>
+                    <span className="btn-row">
+                      {isMobile && (
+                        <button className="btn" onClick={() => setEditorOpen(true)}>
+                          <Scissors /> Ret klip
+                        </button>
+                      )}
+                      <button className="btn primary" onClick={() => { setExportScope(null); setStep('export'); }} disabled={running && false}>
+                        Videre til eksport <Arrow />
+                      </button>
+                    </span>
+                  </>
+                }
+              />
+            )}
+          </div>
+          {(!isMobile || editorOpen) && inspector && (
+            <aside className={isMobile ? 'sheet' : 'inspector-col'} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile || undefined}>
+              {inspector}
+            </aside>
+          )}
+          {isMobile && editorOpen && <div className="sheet-backdrop" onClick={() => setEditorOpen(false)} />}
+        </div>
+      )}
+
+      {step === 'export' && (
+        <>
+          {notices}
+          <ExportStep
+            main={exportMain}
+            mainLabel={exportScope?.label ?? 'Samlet video'}
+            onClearScope={exportScope ? () => setExportScope(null) : undefined}
+            singles={exportSingles}
+            description={exportDescription}
+            settings={settings}
+            onSettings={setSettings}
+            pending={!!loadingCount}
+            running={running}
+            phase={phase}
+            progress={progress}
+            error={exportError}
+            results={results}
+            log={log}
+            isMobile={isTouch}
+            onStart={() => void runExport()}
+            onCancel={() => abortRef.current?.abort()}
+            onBack={() => setStep('review')}
+            onReset={clearResults}
+          />
+        </>
       )}
 
       {fileDrag && (
         <div className="drop-overlay" aria-hidden>
-          <div>Slip for at tilføje klip</div>
+          <div>
+            <Plus size={28} /> Slip for at tilføje klip
+          </div>
         </div>
       )}
     </div>
