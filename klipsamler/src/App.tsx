@@ -3,6 +3,7 @@ import type { DragEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
 import { clipDate, fmtDay, fmtTime, formatDuration, sameDay, trimmedDuration } from './lib/format';
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
+import { safeName, stampOf } from './lib/names';
 import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
@@ -55,14 +56,6 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>
 }
 
 const includable = (c: Clip) => c.included && c.status !== 'error' && c.status !== 'loading';
-const stampOf = (ms: number) => {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
-};
-
-const safeName = (t: string) => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-
 /** Titel, der kan klikkes og omdøbes. Tomt navn = standardnavnet. */
 function TitleEdit({ value, fallback, onSave }: { value: string; fallback: string; onSave: (v: string) => void }) {
   const [editing, setEditing] = useState(false);
