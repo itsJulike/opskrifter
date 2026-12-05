@@ -65,8 +65,9 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   beskæres kanterne som standard, så billedet fylder hele rammen ("Kanter: Fyld billedet"). Vælg
   "Vis hele billedet", hvis du hellere vil have sorte kanter end at miste noget af billedet. Klip
   uden lyd får stille lyd. Derefter samles de uden at blive kodet igen.
-  Før eksporten kan du afspille hele videoen ("Afspil hele videoen først"). Under "Resultat" vælger
-  du én samlet video eller én video pr. optagelse (pakket i en ZIP med optagelsernes navne).
+  Før eksporten kan du afspille hele videoen ("Afspil hele videoen først"). Som standard bliver
+  hver optagelse og hvert enkeltklip til sin egen video, samlet i én ZIP med optagelsernes navne.
+  Under "Resultat" kan du i stedet vælge "Én samlet video". Valget huskes.
   Undervejs vises en fremdriftsbjælke med statusbeskeder. Du kan annullere, og når videoen er færdig,
   kan du se den og downloade den. Retter du noget bagefter, forsvinder det gamle resultat, så du
   ikke kommer til at gemme en forældet video.

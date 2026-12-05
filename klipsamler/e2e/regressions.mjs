@@ -47,7 +47,10 @@ async function load(page, files, n = files.length) {
 const clipsOf = (page) => page.evaluate(() => window.klipsamler.clips.map((c) => ({ name: c.name, trimStart: c.trimStart, trimEnd: c.trimEnd, title: c.title, included: c.included })));
 
 async function test(name, fn, opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...opts });
+  const { one, ...ctxOpts } = opts;
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...ctxOpts });
+  // one: brugeren har valgt "Én samlet video" (så spørges der om enkeltklip).
+  if (one) await ctx.addInitScript(() => localStorage.setItem('klipsamler:outputMode', 'one'));
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -91,7 +94,7 @@ await test('Gamle eksportresultater fjernes, når man retter noget', async (page
   await page.locator('.inspector .row-toggle input').first().click();
   await page.getByRole('button', { name: 'Videre til eksport' }).click();
   assert.equal(await page.locator('.result-card').count(), 0);
-});
+}, { one: true });
 
 await test('"Eksportér kun denne" gælder ikke længere efter Tilbage + trin-knappen', async (page) => {
   await load(page, all);
@@ -110,7 +113,7 @@ await test('Valget "hver for sig" bevares ved en ny import', async (page) => {
   await load(page, [snap.alone], 4);
   assert.equal(await page.locator('.side-ask').count(), 0, 'spørger ikke igen');
   assert.ok((await page.locator('.single').count()) >= 1, 'stadig hver for sig');
-});
+}, { one: true });
 
 await test('Mellemrum på en knap trykker på knappen', async (page) => {
   await load(page, all);
@@ -129,19 +132,20 @@ await test('Forhåndsvis hele videoen på eksport-trinnet', async (page) => {
   assert.ok(await page.locator('.export-preview .timeline .block').count() >= 2);
 });
 
-await test('Én video pr. optagelse giver en ZIP med navngivne filer', async (page) => {
+await test('Hver optagelse for sig er standard og giver én ZIP med navngivne filer', async (page) => {
   await load(page, all);
-  await page.getByRole('button', { name: 'Nej, med i videoen' }).click();
+  assert.equal(await page.locator('.side-ask').count(), 0, 'spørger ikke om enkeltklip, når alt alligevel bliver separate videoer');
   await page.locator('.entry', { hasText: '2 klip' }).click();
   await page.locator('.title-btn').click();
   await page.locator('.title-input').fill('???');
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Videre til eksport' }).click();
-  await page.getByRole('radio', { name: /Én pr. optagelse/ }).click();
+  assert.equal(await page.getByRole('radio', { name: /Hver for sig/ }).getAttribute('aria-checked'), 'true');
   await page.getByRole('button', { name: 'Eksportér', exact: true }).click();
   await page.waitForSelector('.file-list', { timeout: 300000 });
   const names = await page.locator('.file-list li span:nth-child(2)').allInnerTexts();
-  assert.equal(names.length, 2);
+  assert.equal(names.length, 2, 'optagelsen + det enlige klip');
+  assert.equal(await page.locator('.result-card').count(), 1, 'alt i én ZIP');
   assert.ok(names.every((n) => /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.mp4$/.test(n)), `navne: ${names}`);
 });
 
@@ -180,7 +184,7 @@ await test('Et "tjek"-klip kan bekræftes som enkeltklip', async (page) => {
   await page.getByRole('button', { name: 'Det står alene' }).click();
   assert.match(await chip.innerText(), /0/);
   assert.ok(await page.locator('.side-ask').isVisible(), 'kan nu eksporteres hver for sig');
-});
+}, { one: true });
 
 await test('Telefon: bundbjælke og trykflader på mindst 44 px', async (page) => {
   await load(page, all);
@@ -194,7 +198,7 @@ await test('Telefon: bundbjælke og trykflader på mindst 44 px', async (page) =
       .filter(([, h]) => h < 44),
   );
   assert.deepEqual(small, []);
-}, { ...devices['iPhone 13'] });
+}, { ...devices['iPhone 13'], one: true });
 
 await browser.close();
 process.kill(-server.pid);

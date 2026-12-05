@@ -126,7 +126,17 @@ export default function App() {
   const [chatIndex, setChatIndex] = useState<ChatIndex>(() => new Map());
   const [conversation, setConversation] = useState<string | null>(null);
   /** Eksportér én samlet video eller én video pr. optagelse. */
-  const [outputMode, setOutputMode] = useState<'one' | 'perRecording'>('one');
+  const [outputMode, setOutputModeState] = useState<'one' | 'perRecording'>(() =>
+    localStorage.getItem('klipsamler:outputMode') === 'one' ? 'one' : 'perRecording',
+  );
+  const setOutputMode = (m: 'one' | 'perRecording') => {
+    setOutputModeState(m);
+    try {
+      localStorage.setItem('klipsamler:outputMode', m);
+    } catch {
+      /* valget huskes bare ikke */
+    }
+  };
   /** Hvad brugeren har valgt for enkeltklip (klip der ikke hænger sammen med andre). */
   const [singlesMode, setSinglesMode] = useState<'ask' | 'separate' | 'included'>('ask');
   const [settings, setSettings] = useState<ExportSettings>(() =>
@@ -618,7 +628,7 @@ export default function App() {
   const selected = selectedIndex >= 0 ? clips[selectedIndex] : null;
   const loadingCount = clips.filter((c) => c.status === 'loading').length;
   const ask =
-    singlesMode === 'ask' && sureSingles.length > 0 && !loadingCount
+    singlesMode === 'ask' && outputMode === 'one' && sureSingles.length > 0 && !loadingCount
       ? { count: sureSingles.length, onYes: () => setSinglesMode('separate'), onNo: () => setSinglesMode('included') }
       : null;
   const recordingsCount = entries.filter((e) => e.kind === 'recording').length;
@@ -633,27 +643,36 @@ export default function App() {
   )} i alt`;
 
   // ---------- Eksport ----------
-  const exportMain = useMemo(
-    () => (exportScope ? clips.filter((c) => exportScope.ids.includes(c.id)) : mainClips).filter(includable),
-    [clips, mainClips, exportScope],
-  );
-  const exportSingles = useMemo(() => (exportScope || !separated ? [] : sureSingles.filter(includable)), [exportScope, separated, sureSingles]);
-  /** Optagelserne i den samlede video – til "én video pr. optagelse". */
-  const exportGroups: FileGroup[] = useMemo(
-    () =>
-      entries.flatMap((e) => {
-        const list = e.clips.filter((c) => includable(c) && inConv(c));
-        return list.length ? [{ clips: list, title: e.fallback ? e.label : undefined }] : [];
-      }),
-    [entries, inConv],
-  );
+  /** Hver optagelse og hvert enkeltklip som sin egen video, i tidsorden – til "hver for sig". */
+  const exportGroups: FileGroup[] = useMemo(() => {
+    const groups = entries.flatMap((e) => {
+      const list = e.clips.filter((c) => includable(c) && inConv(c));
+      return list.length ? [{ clips: list, title: e.fallback ? e.label : undefined }] : [];
+    });
+    for (const c of separatedClips ?? []) if (includable(c) && inConv(c)) groups.push({ clips: [c], title: c.title });
+    return groups.sort((a, b) => timeOf(a.clips[0]) - timeOf(b.clips[0]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, inConv, separatedClips, timeOf]);
   const perRecording = outputMode === 'perRecording' && !exportScope && exportGroups.length > 1;
+  const exportMain = useMemo(
+    () =>
+      perRecording
+        ? exportGroups.flatMap((g) => g.clips)
+        : (exportScope ? clips.filter((c) => exportScope.ids.includes(c.id)) : mainClips).filter(includable),
+    [clips, mainClips, exportScope, perRecording, exportGroups],
+  );
+  const exportSingles = useMemo(
+    () => (perRecording || exportScope || !separated ? [] : sureSingles.filter(includable)),
+    [perRecording, exportScope, separated, sureSingles],
+  );
   const exportDescription = (() => {
     const n = exportMain.length;
-    const out = perRecording ? `${exportGroups.length} videoer i en ZIP` : 'én MP4';
+    const out = perRecording ? `${exportGroups.length} videoer i én ZIP` : 'én MP4';
     if (exportScope) return `${n} klip · ${out}`;
-    const rec = entries.filter((e) => e.kind === 'recording' && e.clips.some((c) => includable(c) && inConv(c))).length;
-    const loose = entries.filter((e) => e.kind !== 'recording' && e.clips.some((c) => includable(c) && inConv(c))).length;
+    const rec = (perRecording ? exportGroups : entries.map((e) => ({ clips: e.clips.filter((c) => includable(c) && inConv(c)) })))
+      .filter((g) => g.clips.length > 1).length;
+    const loose = (perRecording ? exportGroups : entries.map((e) => ({ clips: e.clips.filter((c) => includable(c) && inConv(c)) })))
+      .filter((g) => g.clips.length === 1).length;
     const parts = [rec && `${rec} ${rec === 1 ? 'optagelse' : 'optagelser'}`, loose && `${loose} enkeltklip`].filter(Boolean).join(' + ');
     return `${parts ? parts + ' · ' : ''}${n} klip · ${out}`;
   })();
@@ -744,7 +763,7 @@ export default function App() {
       const out: ExportResult[] = [];
       if (mainList.length && perRecording) {
         setPhase('main');
-        out.push(await buildFiles(exportGroups, signal, 'Optagelse', activeConversation ? `Samtale: ${activeConversation} · én video pr. optagelse` : 'Én video pr. optagelse', 'optagelser'));
+        out.push(await buildFiles(exportGroups, signal, 'Video', activeConversation ? `Samtale: ${activeConversation} · hver for sig` : 'Hver optagelse for sig', 'optagelser'));
       } else if (mainList.length) {
         setPhase('main');
         const blob = await exportVideo({ clips: mainList, settings, onProgress: setProgress, signal });

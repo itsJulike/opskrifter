@@ -31,12 +31,19 @@ try {
   console.log('rækkefølge:', order.join(', '));
   assert.deepEqual(order.slice(0, 2), ['b-del.mp4', 'a-del.mp4'], 'delene skal stå i optageorden, ikke navneorden');
 
-  await page.getByRole('button', { name: 'Ja, hver for sig' }).click();
+  // Standard: hver optagelse for sig, i én ZIP.
   await page.getByRole('button', { name: /Videre til eksport/ }).click();
   await page.getByRole('button', { name: 'Eksportér', exact: true }).click();
-  await page.waitForSelector('.result-card', { timeout: 300000 });
-  await page.waitForFunction(() => document.querySelectorAll('.result-card').length === 2, null, { timeout: 300000 });
+  await page.waitForSelector('.file-list', { timeout: 300000 });
+  const files = await page.locator('.file-list li').count();
+  console.log('hver for sig:', files, 'filer');
+  assert.equal(files, 2);
 
+  // Én samlet video.
+  await page.getByRole('button', { name: /Eksportér igen/ }).click();
+  await page.getByRole('radio', { name: 'Én samlet video' }).click();
+  await page.getByRole('button', { name: 'Eksportér', exact: true }).click();
+  await page.waitForSelector('.result-card video', { timeout: 300000 });
   const dl = page.waitForEvent('download');
   await page.locator('.result-card').first().getByRole('link', { name: /Download/ }).first().click();
   const file = join(dir, 'out.mp4');
@@ -45,7 +52,7 @@ try {
   const v = info.streams.find((s) => s.codec_type === 'video');
   const dur = Number(info.format.duration);
   console.log(`samlet video: ${v.width}×${v.height}, ${dur.toFixed(2)} s`);
-  assert.ok(Math.abs(dur - 6) < 0.3, 'samlet video skal være ca. 6 sek (to dele á 3)');
+  assert.ok(Math.abs(dur - 9) < 0.4, 'samlet video skal være ca. 9 sek (tre klip á 3)');
   assert.ok(info.streams.some((s) => s.codec_type === 'audio'), 'lyd skal være med');
   assert.deepEqual(errors, []);
   console.log('OK');

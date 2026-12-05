@@ -153,7 +153,7 @@ export function ExportStep(p: Props) {
     const st = p.phase === 'singles' || done ? 'done' : p.progress?.step;
     steps.push({ text: 'Videomotor indlæst', state: st === 'loading' ? 'active' : st ? 'done' : 'todo' });
     steps.push({ text: `Koder ${p.main.length} klip til samme format`, state: st === 'encoding' ? 'active' : st === 'joining' || st === 'done' ? 'done' : 'todo' });
-    if (perRecording) steps.push({ text: `Laver ${p.groupCount} videoer og pakker dem i en ZIP`, state: st === 'done' ? 'done' : st === 'encoding' ? 'active' : 'todo' });
+    if (perRecording) steps.push({ text: `Laver ${p.groupCount} videoer og pakker dem i én ZIP`, state: st === 'done' ? 'done' : st === 'encoding' ? 'active' : 'todo' });
     else steps.push({ text: 'Sætter sammen til én MP4', state: st === 'joining' ? 'active' : st === 'done' ? 'done' : 'todo' });
   }
   if (p.singles.length) {
@@ -173,7 +173,7 @@ export function ExportStep(p: Props) {
             <div className="out-card">
               <Thumbs clips={p.main} />
               <span className="out-text">
-                <strong>{p.scoped ? p.mainLabel : perRecording ? 'Én video pr. optagelse' : 'Samlet video'}</strong>
+                <strong>{p.scoped ? p.mainLabel : perRecording ? 'Hver optagelse for sig' : 'Samlet video'}</strong>
                 <span className="muted small">
                   {p.description}
                 </span>
@@ -208,8 +208,8 @@ export function ExportStep(p: Props) {
               onChange={p.onOutputMode}
               disabled={p.running}
               options={[
+                ['perRecording', `Hver for sig (${p.groupCount} videoer)`],
                 ['one', 'Én samlet video'],
-                ['perRecording', `Én pr. optagelse (${p.groupCount})`],
               ]}
             />
           )}
@@ -362,7 +362,7 @@ export function ExportStep(p: Props) {
           <div className="panel start-panel">
             <h2>Alt klar</h2>
             <p className="muted">
-              {p.main.length > 0 && (perRecording ? `Du får ${p.groupCount} videoer i en ZIP` : `Du får én MP4 på ${formatDuration(mainDur)}`)}
+              {p.main.length > 0 && (perRecording ? `Du får ${p.groupCount} videoer, én pr. optagelse og enkeltklip, i én ZIP` : `Du får én MP4 på ${formatDuration(mainDur)}`)}
               {p.main.length > 0 && p.singles.length > 0 && ' og '}
               {p.singles.length > 0 && `${p.singles.length} enkeltklip som separate videoer`}
               {nothing ? 'Der er ikke noget at eksportere.' : '.'}
