@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { Clip, DatePreference } from '../types';
 import { DATE_SOURCE_LABEL, clipDate, fmtDay, fmtTime, formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 import { RangeSlider } from './RangeSlider';
@@ -14,6 +15,8 @@ interface Props {
   onPreview: (timeInFile: number, play?: boolean) => void;
   link?: { linked: boolean; onChange: (linked: boolean) => void };
   single: 'sure' | 'unsure' | false;
+  /** Brugeren bekræfter, at et "tjek"-klip står alene. */
+  onConfirmAlone: () => void;
   onMove: (delta: number) => void;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -24,8 +27,54 @@ interface Props {
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
+/**
+ * Talfelt, der først gemmer, når man forlader feltet eller trykker Enter. Ellers ville et tomt
+ * felt (mens man skriver) straks blive rettet til grænseværdien.
+ */
+function TimeField({ label, value, max, onCommit }: { label: string; value: number; max: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(round(value)));
+  const [editing, setEditing] = useState(false);
+  const cancelled = useRef(false);
+  useEffect(() => {
+    if (!editing) setDraft(String(round(value)));
+  }, [value, editing]);
+  const commit = () => {
+    setEditing(false);
+    if (cancelled.current) {
+      cancelled.current = false;
+      setDraft(String(round(value)));
+      return;
+    }
+    const v = Number(draft.replace(',', '.'));
+    if (draft.trim() !== '' && isFinite(v)) onCommit(v);
+    else setDraft(String(round(value)));
+  };
+  return (
+    <label>
+      {label}
+      <input
+        className="mono"
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        aria-label={`${label} i sekunder (højst ${round(max)})`}
+        onFocus={() => setEditing(true)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            cancelled.current = true;
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </label>
+  );
+}
+
 /** Det valgte klip: med i videoen, beskæring, sammenhæng og metadata. */
-export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onMove, canMoveUp, canMoveDown, onRemove, onClose }: Props) {
+export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onConfirmAlone, onMove, canMoveUp, canMoveDown, onRemove, onClose }: Props) {
   const duration = clip.duration ?? 0;
   const start = clip.trimStart;
   const end = clip.trimEnd ?? duration;
@@ -67,6 +116,9 @@ export function Inspector({ clip, position, count, datePref, onChange, onPreview
           <span>
             <strong>Tjek dette klip.</strong> Det ligner et enkeltklip, men vi er ikke helt sikre. Hører det til klippet før,
             så slå "Fortsætter forrige klip" til.
+            <button className="btn small confirm-alone" onClick={onConfirmAlone}>
+              Det står alene
+            </button>
           </span>
         </p>
       )}
@@ -107,14 +159,8 @@ export function Inspector({ clip, position, count, datePref, onChange, onPreview
             }}
           />
           <div className="field-pair">
-            <label>
-              Start
-              <input className="mono" type="number" min={0} max={duration} step={0.1} value={round(start)} onChange={(e) => setStart(Number(e.target.value))} />
-            </label>
-            <label>
-              Slut
-              <input className="mono" type="number" min={0} max={duration} step={0.1} value={round(end)} onChange={(e) => setEnd(Number(e.target.value))} />
-            </label>
+            <TimeField label="Start" value={start} max={duration} onCommit={setStart} />
+            <TimeField label="Slut" value={end} max={duration} onCommit={setEnd} />
           </div>
           <div className="insp-sub">
             <span className="muted small mono">

@@ -11,7 +11,7 @@ import { makeFixtures } from './fixtures.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'klip-e2e-'));
 const { parts, alone } = makeFixtures(join(dir, 'fx'));
-const server = spawn('npx', ['vite', 'preview', '--port', '4174', '--strictPort'], { stdio: 'pipe' });
+const server = spawn('npx', ['vite', 'preview', '--port', '4174', '--strictPort'], { stdio: 'pipe', detached: true });
 await new Promise((r) => server.stdout.on('data', (d) => /4174/.test(d) && r()));
 const browser = await chromium.launch();
 let failed = false;
@@ -54,6 +54,6 @@ try {
   console.error(e);
 } finally {
   await browser.close();
-  server.kill();
+  process.kill(-server.pid);
   process.exit(failed ? 1 : 0);
 }

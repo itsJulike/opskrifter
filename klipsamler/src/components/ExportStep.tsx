@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import type { Clip, ExportProgress, ExportSettings } from '../types';
+import { Player } from './Player';
 import { formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 import { autoShortSide, targetSize } from '../lib/engine';
-import { Alert, Back, Check, Download, Film, Share } from './Icons';
+import { Alert, Back, Check, Close, Download, Film, Play, Share } from './Icons';
 
 export interface ExportResult {
   blob: Blob;
@@ -20,8 +22,14 @@ interface Props {
   /** Klippene i den samlede video (allerede filtreret til dem, der er med). */
   main: Clip[];
   mainLabel: string;
+  /** Kun en del eksporteres (én optagelse eller én samtale). */
+  scoped: boolean;
   /** Sat når kun én optagelse eksporteres. */
   onClearScope?: () => void;
+  /** null = valget vises ikke (kun én optagelse). */
+  outputMode: 'one' | 'perRecording' | null;
+  onOutputMode: (m: 'one' | 'perRecording') => void;
+  groupCount: number;
   singles: Clip[];
   /** Fx "4 optagelser + 6 enkeltklip · 14 klip · én MP4". */
   description: string;
@@ -135,13 +143,18 @@ export function ExportStep(p: Props) {
   const nothing = !p.main.length && !p.singles.length;
   const done = !p.running && p.results.length > 0;
   const pct = Math.round((p.progress?.ratio ?? 0) * 100);
+  const perRecording = p.outputMode === 'perRecording';
+  const [previewing, setPreviewing] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(p.main[0]?.id ?? null);
+  const showPreview = previewing && p.main.length > 0 && !p.running && !done;
 
   const steps: { text: string; state: 'done' | 'active' | 'todo' }[] = [];
   if (p.main.length) {
     const st = p.phase === 'singles' || done ? 'done' : p.progress?.step;
     steps.push({ text: 'Videomotor indlæst', state: st === 'loading' ? 'active' : st ? 'done' : 'todo' });
     steps.push({ text: `Koder ${p.main.length} klip til samme format`, state: st === 'encoding' ? 'active' : st === 'joining' || st === 'done' ? 'done' : 'todo' });
-    steps.push({ text: 'Sætter sammen til én MP4', state: st === 'joining' ? 'active' : st === 'done' ? 'done' : 'todo' });
+    if (perRecording) steps.push({ text: `Laver ${p.groupCount} videoer og pakker dem i en ZIP`, state: st === 'done' ? 'done' : st === 'encoding' ? 'active' : 'todo' });
+    else steps.push({ text: 'Sætter sammen til én MP4', state: st === 'joining' ? 'active' : st === 'done' ? 'done' : 'todo' });
   }
   if (p.singles.length) {
     steps.push({ text: `Pakker ${p.singles.length} enkeltklip`, state: done ? 'done' : p.phase === 'singles' ? 'active' : 'todo' });
@@ -160,7 +173,7 @@ export function ExportStep(p: Props) {
             <div className="out-card">
               <Thumbs clips={p.main} />
               <span className="out-text">
-                <strong>{p.onClearScope ? p.mainLabel : 'Samlet video'}</strong>
+                <strong>{p.scoped ? p.mainLabel : perRecording ? 'Én video pr. optagelse' : 'Samlet video'}</strong>
                 <span className="muted small">
                   {p.description}
                 </span>
@@ -188,6 +201,18 @@ export function ExportStep(p: Props) {
 
         <div className="panel settings-panel">
           <h2>Indstillinger</h2>
+          {p.outputMode && (
+            <Segmented
+              label="Resultat"
+              value={p.outputMode}
+              onChange={p.onOutputMode}
+              disabled={p.running}
+              options={[
+                ['one', 'Én samlet video'],
+                ['perRecording', `Én pr. optagelse (${p.groupCount})`],
+              ]}
+            />
+          )}
           <Segmented
             label="Opløsning"
             value={s.shortSide}
@@ -312,11 +337,32 @@ export function ExportStep(p: Props) {
               )}
             </div>
           </div>
+        ) : showPreview ? (
+          <div className="panel export-preview">
+            <Player
+              clips={p.main}
+              currentId={previewId}
+              onCurrentChange={setPreviewId}
+              width={w}
+              height={h}
+              fill={s.fit === 'fill'}
+              title={perRecording ? 'Alle optagelser efter hinanden' : 'Hele videoen'}
+              subtitle={`${p.main.length} klip · ${formatDuration(mainDur)}`}
+              actions={
+                <button className="btn small" onClick={() => setPreviewing(false)}>
+                  <Close size={14} /> Luk
+                </button>
+              }
+            />
+            <button className="btn primary huge" onClick={p.onStart} disabled={nothing || p.pending}>
+              Eksportér
+            </button>
+          </div>
         ) : (
           <div className="panel start-panel">
             <h2>Alt klar</h2>
             <p className="muted">
-              {p.main.length > 0 && `Du får én MP4 på ${formatDuration(mainDur)}`}
+              {p.main.length > 0 && (perRecording ? `Du får ${p.groupCount} videoer i en ZIP` : `Du får én MP4 på ${formatDuration(mainDur)}`)}
               {p.main.length > 0 && p.singles.length > 0 && ' og '}
               {p.singles.length > 0 && `${p.singles.length} enkeltklip som separate videoer`}
               {nothing ? 'Der er ikke noget at eksportere.' : '.'}
@@ -331,6 +377,11 @@ export function ExportStep(p: Props) {
               </p>
             )}
             {p.pending && <p className="muted small">Venter på, at alle klip er læst…</p>}
+            {p.main.length > 0 && (
+              <button className="btn big" onClick={() => setPreviewing(true)}>
+                <Play size={16} /> Afspil hele videoen først
+              </button>
+            )}
             <button className="btn primary huge" onClick={p.onStart} disabled={nothing || p.pending}>
               Eksportér
             </button>

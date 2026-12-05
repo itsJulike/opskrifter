@@ -19,15 +19,20 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   tages fra ZIP-filens tidsstempel for filen, når det ligger på samme dag.
 - **"Set før":** Appen husker lokalt i browseren (localStorage, kun filnavn og størrelse) hvilke klip
   der er importeret før. Klip fra et nyt udtræk, som du allerede har haft inde, bliver markeret, og
-  du kan fjerne dem fra listen med ét klik, så kun de nye står tilbage. "Glem importhistorik" i
-  værktøjslinjen nulstiller.
+  du kan fjerne dem fra listen med ét klik, så kun de nye står tilbage.
+- **Rettelser huskes:** Navne, beskæring, fravalg, koblinger og bekræftede enkeltklip gemmes lokalt
+  i browseren (genkendt på filnavn og størrelse). Importerer du de samme klip igen, er rettelserne
+  der stadig. "Glem importhistorik og gemte rettelser" i menuen ⋯ nulstiller.
+- **Samtaler:** Har ZIP-udtrækket en `chat_history.json` (eller trækker du filen ind for sig), prøver
+  appen at koble hver video til sin samtale via medie-ID'et i filnavnet. Lykkes det, kan du vælge en
+  samtale øverst i sidepanelet, og så gælder listen og eksporten kun den samtale. Snapchats format er
+  ikke dokumenteret, så det er afprøvet på et opdigtet eksempel, ikke på et rigtigt udtræk endnu.
 - **Metadata:** Hvert klip viser filnavn, varighed, opløsning, størrelse, tidsstempel og en thumbnail.
 - **Kronologisk sortering:** Optagelsestidspunktet findes i denne rækkefølge:
   1. MP4/MOV-metadata (`creation_time` i `mvhd`-boksen, som læses direkte fra filen)
   2. en dato i filnavnet (fx `2024-05-12_13-45-10.mp4`, `20240512_134510.mp4` eller `2024-05-12_…`)
   3. filens ændringsdato (`lastModified`)
 
-  Under "Tidsstempel" i værktøjslinjen kan du tvinge appen til at bruge én bestemt kilde.
 - **Sammenhængende optagelser (standard):** Snapchat deler lange optagelser op i flere snaps.
   Appen finder de dele, der hører sammen, ved at sammenligne det sidste billede i ét klip med det
   første billede i det næste, i forhold til hvor meget billedet i forvejen bevæger sig. Delene
@@ -36,12 +41,11 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   appen spørger, og siger du ja, samles de nederst og bliver til separate videoer i én ZIP (på
   iPhone deles de direkte til Fotos). Utrimmede klip bruges uændret, så det går hurtigt og uden
   kvalitetstab. Et klip regnes kun som sikkert alene, hvis hvert andet klip inden for et minut
-  har en klart dårlig overgang i begge retninger. Ellers markeres det "måske enkeltklip" og bliver
-  i den samlede video. Hvis appen har taget fejl, kan du rette det i trim-vinduet med kontakten
-  "Fortsætter det forrige klip".
+  har en klart dårlig overgang i begge retninger. Ellers markeres det "tjek" og bliver i den
+  samlede video. Du kan så enten slå "Fortsætter forrige klip" til eller trykke "Det står alene".
+  Valget om enkeltklip gælder også klip, du importerer bagefter.
 - **Pauser:** Mellem optagelserne i sidepanelet vises, hvor lang pause der er, når den er længere
   end tærsklen (kan ændres i menuen ⋯).
-- **Opdeling:** I menuen ⋯ kan du i stedet opdele efter pauser i tid, efter dag eller slet ikke.
 - **Gennemse:** Vælg en optagelse i sidepanelet. Den afspilles i ét stræk med trimningen, og
   tidslinjen under afspilleren viser klippene som blokke. Den grønne markør mellem to klip betyder
   "glidende overgang". Klik på den for at dele optagelsen op. "Med i videoen" og "Eksportér kun
@@ -52,16 +56,20 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 - **Navne:** Klik på titlen for at give en optagelse eller et enkeltklip et navn. Navnet vises i
   sidepanelet og bruges i filnavnet, når du eksporterer.
 - **Det valgte klip (til højre, på telefonen under "Ret klip"):** Med i videoen, beskæring med to
-  håndtag eller talfelter, "Fortsætter forrige klip", flyt tidligere/senere og fjern.
-  Genveje: `mellemrum` afspiller, og `←`/`→` skifter klip.
+  håndtag eller talfelter (gemmes, når du trykker Enter eller forlader feltet), "Fortsætter
+  forrige klip", flyt tidligere/senere og fjern. "Sortér efter tid igen" i menuen ⋯ fortryder
+  flytninger. Genveje: `mellemrum` afspiller (undtagen når en knap har fokus), og `←`/`→` skifter klip.
 - **Eksport:** Alle klip normaliseres til samme format: H.264 (yuv420p), AAC i 48 kHz stereo,
   fast framerate og samme opløsning. Formatet "Som klippene" bruger klippenes eget billedforhold
   (fx Snapchats høje klip), så der ikke kommer sorte kanter. Hvis klippene har forskellige formater,
   beskæres kanterne som standard, så billedet fylder hele rammen ("Kanter: Fyld billedet"). Vælg
   "Vis hele billedet", hvis du hellere vil have sorte kanter end at miste noget af billedet. Klip
   uden lyd får stille lyd. Derefter samles de uden at blive kodet igen.
+  Før eksporten kan du afspille hele videoen ("Afspil hele videoen først"). Under "Resultat" vælger
+  du én samlet video eller én video pr. optagelse (pakket i en ZIP med optagelsernes navne).
   Undervejs vises en fremdriftsbjælke med statusbeskeder. Du kan annullere, og når videoen er færdig,
-  kan du se den og downloade den.
+  kan du se den og downloade den. Retter du noget bagefter, forsvinder det gamle resultat, så du
+  ikke kommer til at gemme en forældet video.
 - **Formater browseren ikke kan afspille** (fx HEVC/H.265-`.mov` i nogle browsere): Her læser FFmpeg
   metadata og laver en thumbnail. Klippet kan stadig trimmes med talfelterne og eksporteres.
 
@@ -104,12 +112,21 @@ npm run preview      # http://localhost:4173
 ### Sådan tester du den
 
 1. Træk 5–10 klip ind (gerne fra forskellige dage).
-2. Tjek at de står i tidsorden, og at der er pausemarkeringer, hvor du forventer dem. Prøv at
-   ændre tærsklen og "Opdel i".
-3. Klik på et klip, trim det, og tryk "Afspil udsnit".
+2. Tjek at delene af samme optagelse er samlet, og at der er pausemarkeringer, hvor du forventer dem.
+3. Klik på et klip, beskær det, og tryk "Afspil herfra".
 4. Flyt et par klip, og fravælg et.
-5. Vælg 480p eller 720p, og tryk "Saml og eksportér video". Første gang hentes videomotoren
+5. Gå til eksport, afspil hele videoen, og tryk "Eksportér". Første gang hentes videomotoren
    (ca. 32 MB, ca. 10 MB komprimeret). Derefter ligger den i browserens cache.
+
+### Automatiske tests
+
+```bash
+npm test                         # unit-tests (vitest)
+npm run build && npm run test:e2e   # browsertests med rigtig ffmpeg.wasm
+```
+
+Browsertestene laver syntetiske testklip med `ffmpeg` (skal være installeret) og bruger Playwright
+med Chromium.
 
 ## Udgiv på GitHub Pages
 

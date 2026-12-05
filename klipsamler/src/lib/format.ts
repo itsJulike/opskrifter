@@ -4,6 +4,8 @@ export function formatDuration(sec: number | null | undefined, withMs = false): 
   if (sec == null || !isFinite(sec)) return '–';
   const neg = sec < 0;
   sec = Math.abs(sec);
+  // Uden hundrededele rundes af (5,99 s er "0:06", ligesom i den færdige video).
+  if (!withMs) sec = Math.round(sec);
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;

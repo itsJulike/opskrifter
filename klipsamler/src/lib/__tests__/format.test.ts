@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDuration, formatGap, trimmedDuration, clipDate } from '../format';
 import { dateFromFilename } from '../metadata';
-import { safeName, stampOf } from '../names';
+import { safeName, stampOf, withTitle } from '../names';
 import { clip } from './helpers';
 
 describe('formatDuration', () => {
@@ -10,6 +10,8 @@ describe('formatDuration', () => {
     [65.4, '1:05'],
     [3725, '1:02:05'],
     [null, '–'],
+    [5.99, '0:06'],
+    [59.6, '1:00'],
   ])('%s → %s', (s, out) => expect(formatDuration(s)).toBe(out));
   it('med hundrededele', () => expect(formatDuration(2.5, true)).toBe('0:02.50'));
 });
@@ -52,9 +54,10 @@ describe('dateFromFilename', () => {
 describe('filnavne', () => {
   it('stampOf', () => expect(stampOf(new Date(2025, 8, 6, 16, 31, 28).getTime())).toBe('2025-09-06_16-31-28'));
   it('safeName fjerner ulovlige tegn', () => expect(safeName('Tur: hav/strand?')).toBe('Tur hav strand'));
-  // Fundet ved test: et navn af kun ulovlige tegn giver et tomt filnavn (".mp4" ved eksport af en
-  // navngivet optagelse, "<tid> .mp4" for et enkeltklip). Markeret som kendt fejl indtil den rettes.
-  it.fails('BUG: et navn af kun ulovlige tegn må ikke give et tomt filnavn', () => {
-    expect(safeName('???').length).toBeGreaterThan(0);
+  // Regression: et navn af kun ulovlige tegn gav før et tomt filnavn (".mp4" / "<tid> .mp4").
+  it('withTitle bruger kun navnet, hvis der er noget tilbage efter rensning', () => {
+    expect(withTitle('2025-09-06_16-31-28', '???')).toBe('2025-09-06_16-31-28');
+    expect(withTitle('2025-09-06_16-31-28', '  ')).toBe('2025-09-06_16-31-28');
+    expect(withTitle('2025-09-06_16-31-28', 'Hunden/i haven')).toBe('2025-09-06_16-31-28 Hunden i haven');
   });
 });

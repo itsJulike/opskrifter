@@ -7,3 +7,9 @@ export const stampOf = (ms: number) => {
 
 /** Gør et brugernavn sikkert som filnavn. */
 export const safeName = (t: string) => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+/** "<base> <navn>" – eller bare base, hvis navnet er tomt eller kun består af ulovlige tegn. */
+export const withTitle = (base: string, title?: string) => {
+  const t = title ? safeName(title) : '';
+  return t ? `${base} ${t}` : base;
+};

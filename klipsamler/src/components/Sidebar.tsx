@@ -1,10 +1,10 @@
 import type { Clip, DatePreference } from '../types';
 import { clipDate, fmtTime, formatDuration, formatGap, trimmedDuration } from '../lib/format';
-import { Alert } from './Icons';
+import { Alert, Plus } from './Icons';
 
 export interface Entry {
   key: string;
-  kind: 'recording' | 'section' | 'single' | 'unsure';
+  kind: 'recording' | 'single' | 'unsure';
   label: string;
   /** Standardnavnet (fx "Optagelse 3"), når brugeren har givet sit eget. */
   fallback?: string;
@@ -16,6 +16,11 @@ export type SidebarItem = { type: 'entry'; entry: Entry } | { type: 'gap'; key: 
 interface Props {
   heading: string;
   summary: string;
+  onAdd: () => void;
+  /** Samtaler fundet i chathistorikken: [navn, antal klip]. */
+  conversations: [string, number][];
+  conversation: string | null;
+  onConversation: (c: string | null) => void;
   items: SidebarItem[];
   activeKey: string | null;
   onSelect: (e: Entry) => void;
@@ -25,11 +30,10 @@ interface Props {
   selectedId: string | null;
   onSelectClip: (id: string) => void;
   onUnseparate: () => void;
-  ask: { count: number; onYes: () => void; onNo: () => void } | null;
+  ask: Ask | null;
   loading: { done: number; total: number } | null;
   unsure: Clip[];
-  /** Filtre vises kun ved "Sammenhængende optagelser". */
-  filter: Filter | null;
+  filter: Filter;
   counts: Record<Filter, number>;
   onFilter: (f: Filter) => void;
 }
@@ -53,15 +57,56 @@ function Thumbs({ clips }: { clips: Clip[] }) {
   );
 }
 
+type Ask = { count: number; onYes: () => void; onNo: () => void };
+
+/** Spørgsmålet om enkeltklip skal eksporteres hver for sig. */
+export function AskCard(ask: Ask) {
+  return (
+    <div className="side-ask" role="group" aria-label="Enkeltklip">
+      <p>
+        <strong>{ask.count} klip</strong> hænger med sikkerhed ikke sammen med andre. Skal de eksporteres hver for sig, som
+        separate videoer?
+      </p>
+      <div className="btn-row">
+        <button className="btn primary" onClick={ask.onYes}>
+          Ja, hver for sig
+        </button>
+        <button className="btn" onClick={ask.onNo}>
+          Nej, med i videoen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Sidebar(p: Props) {
   return (
     <aside className="sidebar" aria-label={p.heading}>
       <div className="side-head">
-        <h1>{p.heading}</h1>
-        <span className="muted small">{p.summary}</span>
+        <div>
+          <h1>{p.heading}</h1>
+          <span className="muted small">{p.summary}</span>
+        </div>
+        <button className="btn small add-btn" onClick={p.onAdd} title="Tilføj flere klip eller en ZIP-fil">
+          <Plus size={14} /> Tilføj klip
+        </button>
       </div>
 
-      {p.filter && (
+      {p.conversations.length > 0 && (
+        <label className="conv-select">
+          <span className="muted small">Samtale</span>
+          <select value={p.conversation ?? ''} onChange={(e) => p.onConversation(e.target.value || null)}>
+            <option value="">Alle samtaler</option>
+            {p.conversations.map(([name, n]) => (
+              <option key={name} value={name}>
+                {name} ({n})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {(
         <div className="filters" role="group" aria-label="Filtrér">
           {FILTERS.map(([f, label]) => (
             <button
@@ -87,22 +132,7 @@ export function Sidebar(p: Props) {
         </div>
       )}
 
-      {p.ask && (
-        <div className="side-ask" role="alertdialog" aria-label="Enkeltklip">
-          <p>
-            <strong>{p.ask.count} klip</strong> hænger med sikkerhed ikke sammen med andre. Skal de eksporteres hver for sig,
-            som separate videoer?
-          </p>
-          <div className="btn-row">
-            <button className="btn primary" onClick={p.ask.onYes}>
-              Ja, hver for sig
-            </button>
-            <button className="btn" onClick={p.ask.onNo}>
-              Nej, med i videoen
-            </button>
-          </div>
-        </div>
-      )}
+      {p.ask && <AskCard {...p.ask} />}
 
       <ul className="entries">
         {p.items.map((it) => {
@@ -146,7 +176,7 @@ export function Sidebar(p: Props) {
         <section className="side-singles" aria-label="Enkeltklip hver for sig">
           <div className="side-head sub">
             <h2>Enkeltklip</h2>
-            <span className="muted small">{p.separated.length} · hver for sig</span>
+            <span className="muted small">{p.separated.length} klip · hver for sig</span>
           </div>
           <div className="single-grid">
             {p.separated.map((c) => (
@@ -173,7 +203,7 @@ export function Sidebar(p: Props) {
         <button
           className="side-unsure"
           onClick={() => {
-            if (p.filter) p.onFilter('unsure');
+            p.onFilter('unsure');
             p.onSelectClip(p.unsure[0].id);
           }}
         >

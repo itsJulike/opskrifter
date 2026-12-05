@@ -213,8 +213,11 @@ export function Player(p: Props) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Mellemrum på en knap eller et link skal trykke på den, ikke starte videoen.
+      if (e.key === ' ' && (tag === 'BUTTON' || tag === 'A' || el?.closest('summary'))) return;
       if (e.key === ' ') {
         e.preventDefault();
         togglePlay();

@@ -160,6 +160,8 @@ export interface ZipImportResult {
   /** Antal filer der ikke er video (billeder, overlays, JSON, HTML …). */
   skippedOther: number;
   errors: string[];
+  /** Indholdet af chat_history.json, hvis udtrækket har den (bruges til at finde samtalen for hver video). */
+  chatHistory?: string;
 }
 
 /** Finder og pakker alle videoer ud af en ZIP-fil. */
@@ -172,6 +174,14 @@ export async function extractVideosFromZip(
     (e) => !e.name.startsWith('._') && !e.path.includes('__MACOSX/') && looksLikeVideo(new File([], e.name)),
   );
   const result: ZipImportResult = { videos: [], skippedOther: entries.length - videoEntries.length, errors: [] };
+  const chat = entries.find((e) => e.name.toLowerCase() === 'chat_history.json' && !e.path.includes('__MACOSX/'));
+  if (chat) {
+    try {
+      result.chatHistory = await (await extractEntry(zip, chat)).text();
+    } catch {
+      /* uden samtaler går det også */
+    }
+  }
   onProgress(0, videoEntries.length);
   for (let i = 0; i < videoEntries.length; i++) {
     const entry = videoEntries[i];

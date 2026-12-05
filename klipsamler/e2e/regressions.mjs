@@ -1,0 +1,202 @@
+// Regressionstests for fejl fundet i app-vurderingen + de nye funktioner. Kør efter `npm run build`.
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { makeFixtures } from './fixtures.mjs';
+
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const dir = mkdtempSync(join(tmpdir(), 'klip-reg-'));
+const { parts, alone } = makeFixtures(join(dir, 'fx'));
+// Snapchat-agtige navne + en syntetisk chat_history.json.
+const snap = {
+  p1: join(dir, '2025-06-01_b~DELEN0001.mp4'),
+  p2: join(dir, '2025-06-01_b~DELEN0002.mp4'),
+  alone: join(dir, '2025-06-01_b~ALENE0001.mp4'),
+  chat: join(dir, 'chat_history.json'),
+};
+copyFileSync(parts[1], snap.p1);
+copyFileSync(parts[0], snap.p2);
+copyFileSync(alone, snap.alone);
+writeFileSync(
+  snap.chat,
+  JSON.stringify({
+    ven_1: [{ From: 'ven_1', 'Media Type': 'VIDEO', 'Media IDs': 'b~DELEN0001 | b~DELEN0002' }],
+    gruppe: [{ From: 'x', 'Conversation Title': 'Familien', 'Media IDs': 'b~ALENE0001' }],
+  }),
+);
+const all = [...parts, alone];
+// En ødelagt fil 20 sek efter det enlige klip: så kan appen ikke være sikker på, at det står alene.
+const broken = join(dir, 'broken.mp4');
+writeFileSync(broken, 'ikke en video');
+utimesSync(broken, new Date('2025-06-01T12:10:20Z'), new Date('2025-06-01T12:10:20Z'));
+
+const server = spawn('npx', ['vite', 'preview', '--port', '4175', '--strictPort'], { stdio: 'pipe', detached: true });
+await new Promise((r) => server.stdout.on('data', (d) => /4175/.test(d) && r()));
+const browser = await chromium.launch();
+const URL_ = 'http://localhost:4175/?debug';
+let failures = 0;
+
+async function load(page, files, n = files.length) {
+  await page.setInputFiles('input[type=file]', files);
+  await page.waitForFunction((n) => window.klipsamler?.clips.length === n && window.klipsamler.clips.every((c) => c.status !== 'loading'), n, { timeout: 60000 });
+  await page.waitForTimeout(400);
+}
+const clipsOf = (page) => page.evaluate(() => window.klipsamler.clips.map((c) => ({ name: c.name, trimStart: c.trimStart, trimEnd: c.trimEnd, title: c.title, included: c.included })));
+
+async function test(name, fn, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, ...opts });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(URL_);
+    await fn(page, ctx);
+    assert.deepEqual(errors, [], 'ingen fejl i konsollen');
+    console.log('✓', name);
+  } catch (e) {
+    failures++;
+    console.log('✗', name, '\n ', e.message.split('\n').slice(0, 4).join('\n  '));
+  } finally {
+    await ctx.close();
+  }
+}
+
+await test('Slut-feltet kan tømmes og skrives i', async (page) => {
+  await load(page, all);
+  const end = page.locator('.inspector input[aria-label^="Slut i"]');
+  await end.click();
+  await end.fill('');
+  assert.equal(await end.inputValue(), '', 'feltet må ikke springe til 0,05 mens det er tomt');
+  await end.fill('2,5');
+  await end.press('Enter');
+  const sel = await page.evaluate(() => window.klipsamler.clips.find((c) => c.trimEnd != null)?.trimEnd);
+  assert.equal(sel, 2.5);
+  await end.click();
+  await end.fill('1');
+  await end.press('Escape');
+  assert.equal(await end.inputValue(), '2.5', 'Escape fortryder');
+});
+
+await test('Gamle eksportresultater fjernes, når man retter noget', async (page) => {
+  await load(page, all);
+  await page.getByRole('button', { name: 'Nej, med i videoen' }).click();
+  await page.locator('.entry', { hasText: '2 klip' }).click();
+  await page.getByRole('button', { name: 'Eksportér kun denne' }).click();
+  await page.getByRole('button', { name: 'Eksportér', exact: true }).click();
+  await page.waitForSelector('.result-card', { timeout: 300000 });
+  await page.getByRole('button', { name: /Tilbage/ }).first().click();
+  await page.locator('.inspector .row-toggle input').first().click();
+  await page.getByRole('button', { name: 'Videre til eksport' }).click();
+  assert.equal(await page.locator('.result-card').count(), 0);
+});
+
+await test('"Eksportér kun denne" gælder ikke længere efter Tilbage + trin-knappen', async (page) => {
+  await load(page, all);
+  await page.locator('.entry', { hasText: '2 klip' }).click();
+  await page.getByRole('button', { name: 'Eksportér kun denne' }).click();
+  assert.ok(await page.getByText('Eksportér hele samlingen i stedet').isVisible());
+  await page.getByRole('button', { name: /Tilbage/ }).first().click();
+  await page.locator('.stepper button', { hasText: 'Eksportér' }).click();
+  assert.equal(await page.getByText('Eksportér hele samlingen i stedet').count(), 0);
+});
+
+await test('Valget "hver for sig" bevares ved en ny import', async (page) => {
+  await load(page, parts.concat(alone));
+  await page.getByRole('button', { name: 'Ja, hver for sig' }).click();
+  assert.equal(await page.locator('.single').count(), 1);
+  await load(page, [snap.alone], 4);
+  assert.equal(await page.locator('.side-ask').count(), 0, 'spørger ikke igen');
+  assert.ok((await page.locator('.single').count()) >= 1, 'stadig hver for sig');
+});
+
+await test('Mellemrum på en knap trykker på knappen', async (page) => {
+  await load(page, all);
+  const before = await page.locator('.player-title h2').innerText();
+  await page.getByRole('button', { name: 'Næste optagelse' }).focus();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(200);
+  assert.notEqual(await page.locator('.player-title h2').innerText(), before);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('video')].some((v) => !v.paused)), false);
+});
+
+await test('Forhåndsvis hele videoen på eksport-trinnet', async (page) => {
+  await load(page, all);
+  await page.getByRole('button', { name: 'Videre til eksport' }).click();
+  await page.getByRole('button', { name: /Afspil hele videoen/ }).click();
+  assert.ok(await page.locator('.export-preview .timeline .block').count() >= 2);
+});
+
+await test('Én video pr. optagelse giver en ZIP med navngivne filer', async (page) => {
+  await load(page, all);
+  await page.getByRole('button', { name: 'Nej, med i videoen' }).click();
+  await page.locator('.entry', { hasText: '2 klip' }).click();
+  await page.locator('.title-btn').click();
+  await page.locator('.title-input').fill('???');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Videre til eksport' }).click();
+  await page.getByRole('radio', { name: /Én pr. optagelse/ }).click();
+  await page.getByRole('button', { name: 'Eksportér', exact: true }).click();
+  await page.waitForSelector('.file-list', { timeout: 300000 });
+  const names = await page.locator('.file-list li span:nth-child(2)').allInnerTexts();
+  assert.equal(names.length, 2);
+  assert.ok(names.every((n) => /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.mp4$/.test(n)), `navne: ${names}`);
+});
+
+await test('Rettelser huskes ved genindlæsning', async (page) => {
+  await load(page, all);
+  await page.locator('.title-btn').click();
+  await page.locator('.title-input').fill('Hunden');
+  await page.keyboard.press('Enter');
+  const start = page.locator('.inspector input[aria-label^="Start i"]');
+  await start.fill('0.5');
+  await start.press('Enter');
+  await page.waitForTimeout(700);
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await load(page, all);
+  const c = await clipsOf(page);
+  assert.ok(c.some((x) => x.title === 'Hunden'), 'navn');
+  assert.ok(c.some((x) => x.trimStart === 0.5), 'beskæring');
+});
+
+await test('Samtaler fra chat_history.json', async (page) => {
+  await load(page, [snap.p1, snap.p2, snap.alone, snap.chat], 3);
+  const options = await page.locator('.conv-select option').allInnerTexts();
+  assert.deepEqual(options, ['Alle samtaler', 'ven_1 (2)', 'Familien (1)']);
+  await page.locator('.conv-select select').selectOption('Familien');
+  assert.equal(await page.locator('.entry').count() + (await page.locator('.single').count()), 1);
+  await page.getByRole('button', { name: 'Videre til eksport' }).click();
+  assert.ok(await page.getByText('Samtale: Familien').first().isVisible());
+});
+
+await test('Et "tjek"-klip kan bekræftes som enkeltklip', async (page) => {
+  await load(page, [...all, broken]);
+  const chip = page.locator('.chip', { hasText: 'Tjek' });
+  assert.match(await chip.innerText(), /1/);
+  await chip.click();
+  await page.getByRole('button', { name: 'Det står alene' }).click();
+  assert.match(await chip.innerText(), /0/);
+  assert.ok(await page.locator('.side-ask').isVisible(), 'kan nu eksporteres hver for sig');
+});
+
+await test('Telefon: bundbjælke og trykflader på mindst 44 px', async (page) => {
+  await load(page, all);
+  assert.ok(await page.locator('.mobile-bar').getByRole('button', { name: /Videre til eksport/ }).isVisible());
+  const ask = await page.locator('.side-ask').boundingBox();
+  assert.ok(ask && ask.y < 664, 'spørgsmålet om enkeltklip er synligt uden at scrolle');
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll('.round.small, .chip, .step, .icon-btn, .btn')]
+      .filter((e) => e.offsetParent && !e.disabled)
+      .map((e) => [e.innerText.trim() || e.getAttribute('aria-label'), e.getBoundingClientRect().height])
+      .filter(([, h]) => h < 44),
+  );
+  assert.deepEqual(small, []);
+}, { ...devices['iPhone 13'] });
+
+await browser.close();
+process.kill(-server.pid);
+console.log(failures ? `${failures} fejlede` : 'Alle regressionstests bestået');
+process.exit(failures ? 1 : 0);
