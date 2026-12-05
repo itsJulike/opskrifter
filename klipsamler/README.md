@@ -27,6 +27,13 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   3. filens ændringsdato (`lastModified`)
 
   Under "Tidsstempel" i værktøjslinjen kan du tvinge appen til at bruge én bestemt kilde.
+- **Sammenhængende optagelser (standard):** Snapchat deler lange optagelser op i flere snaps.
+  Appen finder de dele, der hører sammen, ved at sammenligne det sidste billede i ét klip med det
+  første billede i det næste, i forhold til hvor meget billedet i forvejen bevæger sig. Delene
+  samles som "Optagelse 1, 2, …" i rigtig rækkefølge, også når de har samme tidsstempel. Klip,
+  der ikke hænger sammen med andre, kaldes enkeltklip. Appen spørger, om de skal ignoreres eller
+  med i eksporten. Hvis appen har taget fejl, kan du rette det i trim-vinduet med kontakten
+  "Fortsætter det forrige klip".
 - **Tidsgab:** Der vises en tydelig "⏱ 2 t 14 min pause"-markering mellem to klip, når der er længere
   imellem dem end tærsklen. Tærsklen kan justeres (forvalg: 5 min, 15 min og 1 time).
 - **Sektioner:** Klippene kan opdeles efter tidsgab eller efter dag. Hver sektion har knapperne

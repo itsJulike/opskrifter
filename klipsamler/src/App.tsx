@@ -9,6 +9,7 @@ import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, tar
 import { ClipCard } from './components/ClipCard';
 import { SequencePreview } from './components/SequencePreview';
 import { keepScreenOn } from './lib/wakelock';
+import { arrangeByRecording, continuityScore, findLinks } from './lib/continuity';
 import { TrimEditor } from './components/TrimEditor';
 import { ExportPanel, type ExportResult } from './components/ExportPanel';
 
@@ -31,9 +32,9 @@ function useMediaQuery(query: string): boolean {
 }
 
 type Row =
-  | { kind: 'section'; key: string; index: number; clips: Clip[] }
+  | { kind: 'section'; key: string; index: number; label: string; clips: Clip[] }
   | { kind: 'gap'; key: string; ms: number }
-  | { kind: 'clip'; key: string; clip: Clip; position: number };
+  | { kind: 'clip'; key: string; clip: Clip; position: number; single: boolean };
 
 /** Kør async-opgaver med begrænset samtidighed (for ikke at åbne 100 video-dekodere på én gang). */
 async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
@@ -49,7 +50,14 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [thresholdMin, setThresholdMin] = useState(15);
-  const [groupMode, setGroupMode] = useState<GroupMode>('gap');
+  const [groupMode, setGroupMode] = useState<GroupMode>('recording');
+  const groupModeRef = useRef(groupMode);
+  groupModeRef.current = groupMode;
+  // Manuelle rettelser af "hænger sammen": nøgle = "forrigeId|id".
+  const [joins, setJoins] = useState<Set<string>>(() => new Set());
+  const [breaks, setBreaks] = useState<Set<string>>(() => new Set());
+  /** Hvad brugeren har valgt for enkeltklip (klip der ikke hænger sammen med andre). */
+  const [singlesMode, setSinglesMode] = useState<'ask' | 'ignored' | 'included'>('ask');
   const [datePref, setDatePref] = useState<DatePreference>('auto');
   const [autoSort, setAutoSort] = useState(true);
   const [settings, setSettings] = useState<ExportSettings>(() =>
@@ -96,6 +104,12 @@ export default function App() {
     return () => setGlobalLogListener(null);
   }, []);
 
+  // Fejlsøgning: med ?debug i adressen kan klippene og overgangsscorerne læses i konsollen.
+  useEffect(() => {
+    if (!new URLSearchParams(location.search).has('debug')) return;
+    (window as unknown as { klipsamler: unknown }).klipsamler = { clips, continuityScore, findLinks };
+  }, [clips]);
+
   // Luk ⚙-menuen, når man trykker uden for topbaren.
   useEffect(() => {
     if (!settingsOpen) return;
@@ -125,6 +139,15 @@ export default function App() {
   const updateClip = useCallback((id: string, patch: Partial<Clip>) => {
     setClips((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }, []);
+
+  const arrange = useCallback(
+    (list: Clip[]) => {
+      const timeOf = (c: Clip) => clipDate(c, datePref).ms;
+      return arrangeByRecording(sortChronologically(list), findLinks(list, timeOf), timeOf);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [datePref],
+  );
 
   const sortChronologically = useCallback(
     (list: Clip[]) =>
@@ -246,8 +269,11 @@ export default function App() {
           }
         }
       });
+      // Nu kendes billederne fra start og slut: saml dele af samme optagelse i rigtig rækkefølge.
+      if (autoSort && groupModeRef.current === 'recording') setClips((cs) => arrange(cs));
+      setSinglesMode('ask');
     },
-    [autoSort, sortChronologically, updateClip],
+    [autoSort, sortChronologically, updateClip, arrange],
   );
 
   const removeClip = (id: string) => {
@@ -321,6 +347,32 @@ export default function App() {
 
   // ---------- Sektioner og tidsgab ----------
   const thresholdMs = thresholdMin * 60 * 1000;
+  const links = useMemo(() => findLinks(clips, (c) => clipDate(c, datePref).ms), [clips, datePref]);
+  const isLinked = useCallback(
+    (prev: Clip, cur: Clip) => {
+      const k = `${prev.id}|${cur.id}`;
+      if (joins.has(k)) return true;
+      return links.get(prev.id) === cur.id && !breaks.has(k);
+    },
+    [links, joins, breaks],
+  );
+  const setLinked = (prev: Clip, cur: Clip, linked: boolean) => {
+    const k = `${prev.id}|${cur.id}`;
+    const natural = links.get(prev.id) === cur.id;
+    setJoins((s) => {
+      const n = new Set(s);
+      if (linked && !natural) n.add(k);
+      else n.delete(k);
+      return n;
+    });
+    setBreaks((s) => {
+      const n = new Set(s);
+      if (!linked && natural) n.add(k);
+      else n.delete(k);
+      return n;
+    });
+  };
+
   const sections = useMemo(() => {
     const out: Clip[][] = [];
     clips.forEach((c, i) => {
@@ -329,37 +381,48 @@ export default function App() {
       if (prev) {
         const a = clipDate(prev, datePref).ms;
         const b = clipDate(c, datePref).ms;
-        if (groupMode === 'gap') split = b - a > thresholdMs;
+        if (groupMode === 'recording') split = !isLinked(prev, c);
+        else if (groupMode === 'gap') split = b - a > thresholdMs;
         else if (groupMode === 'day') split = !sameDay(a, b);
       }
       if (split) out.push([]);
       out[out.length - 1].push(c);
     });
     return out;
-  }, [clips, datePref, groupMode, thresholdMs]);
+  }, [clips, datePref, groupMode, thresholdMs, isLinked]);
+
+  const singles = useMemo(
+    () => (groupMode === 'recording' ? sections.filter((s) => s.length === 1).map((s) => s[0]) : []),
+    [sections, groupMode],
+  );
 
   const rows = useMemo(() => {
     const out: Row[] = [];
     let position = 0;
+    let recordingNo = 0;
+    let lastVisible: Clip | null = null;
+    const pushGap = (c: Clip) => {
+      if (!lastVisible) return;
+      const gap = clipDate(c, datePref).ms - clipDate(lastVisible, datePref).ms;
+      if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
+    };
     sections.forEach((sec, si) => {
-      const pushGap = (c: Clip, prev: Clip) => {
-        const gap = clipDate(c, datePref).ms - clipDate(prev, datePref).ms;
-        if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
-      };
+      const single = groupMode === 'recording' && sec.length === 1;
+      if (single && singlesMode === 'ignored') return; // ignorerede enkeltklip skjules
       // Pausen mellem to sektioner vises før den nye sektions overskrift.
-      if (si > 0) pushGap(sec[0], sections[si - 1][sections[si - 1].length - 1]);
-      if (groupMode !== 'none') out.push({ kind: 'section', key: `s${si}-${sec[0].id}`, index: si, clips: sec });
+      pushGap(sec[0]);
+      if (groupMode !== 'none' && !single) {
+        const label = groupMode === 'recording' ? `Optagelse ${++recordingNo}` : `Sektion ${si + 1}`;
+        out.push({ kind: 'section', key: `s${si}-${sec[0].id}`, index: si, label, clips: sec });
+      }
       sec.forEach((c, ci) => {
-        const prev = ci > 0 ? sec[ci - 1] : null;
-        if (prev) {
-          const gap = clipDate(c, datePref).ms - clipDate(prev, datePref).ms;
-          if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
-        }
-        out.push({ kind: 'clip', key: c.id, clip: c, position: ++position });
+        if (ci > 0) pushGap(c);
+        out.push({ kind: 'clip', key: c.id, clip: c, position: ++position, single });
+        lastVisible = c;
       });
     });
     return out;
-  }, [sections, groupMode, datePref, thresholdMs]);
+  }, [sections, groupMode, datePref, thresholdMs, singlesMode]);
 
   const setIncluded = (ids: Set<string>, included: boolean) =>
     setClips((cs) => cs.map((c) => (ids.has(c.id) && c.status !== 'error' ? { ...c, included } : c)));
@@ -568,7 +631,15 @@ export default function App() {
           </div>
           <label>
             Opdel i
-            <select value={groupMode} onChange={(e) => setGroupMode(e.target.value as GroupMode)}>
+            <select
+              value={groupMode}
+              onChange={(e) => {
+                const mode = e.target.value as GroupMode;
+                setGroupMode(mode);
+                if (mode === 'recording') setClips((cs) => arrange(cs));
+              }}
+            >
+              <option value="recording">Sammenhængende optagelser</option>
               <option value="gap">Sektioner ved tidsgab</option>
               <option value="day">Dage</option>
               <option value="none">Ingen opdeling</option>
@@ -583,7 +654,10 @@ export default function App() {
               <option value="modified">Fil ændret</option>
             </select>
           </label>
-          <button onClick={() => setClips((cs) => sortChronologically(cs))} disabled={clips.length < 2}>
+          <button
+            onClick={() => setClips((cs) => (groupMode === 'recording' ? arrange(cs) : sortChronologically(cs)))}
+            disabled={clips.length < 2}
+          >
             ⇅ Sortér kronologisk{anyManualOrder ? ' •' : ''}
           </button>
           <label className="check">
@@ -616,6 +690,37 @@ export default function App() {
           </button>
         </div>
       )}
+      {groupMode === 'recording' &&
+        singlesMode === 'ask' &&
+        singles.length > 0 &&
+        !clips.some((c) => c.status === 'loading') && (
+          <div className="notice info banner singles-ask" role="alertdialog" aria-label="Enkeltklip">
+            <span>
+              <strong>{singles.length} enkeltklip</strong> hænger ikke sammen med andre klip. Skal de med i eksporten?
+            </span>
+            <span className="banner-actions">
+              <button
+                className="small-btn primary"
+                onClick={() => {
+                  setIncluded(new Set(singles.map((c) => c.id)), false);
+                  setSinglesMode('ignored');
+                }}
+              >
+                Ignorér dem
+              </button>
+              <button
+                className="small-btn"
+                onClick={() => {
+                  setIncluded(new Set(singles.map((c) => c.id)), true);
+                  setSinglesMode('included');
+                }}
+              >
+                Tag dem med
+              </button>
+            </span>
+          </div>
+        )}
+
       {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
         <div className="notice info banner">
           <span>
@@ -668,7 +773,9 @@ export default function App() {
               <span>
                 <strong>{clips.length}</strong> klip · <strong>{includedCount}</strong> med ·{' '}
                 {formatDuration(clips.filter((c) => c.included).reduce((a, c) => a + trimmedDuration(c), 0))}
-                {groupMode !== 'none' && ` · ${sections.length} ${sections.length === 1 ? 'sektion' : 'sektioner'}`}
+                {groupMode === 'recording'
+                  ? ` · ${sections.length - singles.length} optagelser · ${singles.length} enkeltklip`
+                  : groupMode !== 'none' && ` · ${sections.length} ${sections.length === 1 ? 'sektion' : 'sektioner'}`}
               </span>
               <span className="muted small">Træk i kortene eller brug ▲▼ for at ændre rækkefølgen</span>
             </div>
@@ -683,7 +790,7 @@ export default function App() {
                   return (
                     <li key={row.key} className="section-head">
                       <div>
-                        <strong>Sektion {row.index + 1}</strong> · {fmtDay(a)}
+                        <strong>{row.label}</strong> · {fmtDay(a)}
                         <div className="muted small">
                           {fmtTime(a)}
                           {!sameDay(a, b) ? ` – ${fmtDay(b)} ${fmtTime(b)}` : ` – ${fmtTime(b)}`} · {inc.length}/
@@ -697,13 +804,13 @@ export default function App() {
                           onClick={() =>
                             setPreview({
                               ids: secClips.map((c) => c.id),
-                              label: `Sektion ${row.index + 1} · ${fmtDay(a)}`,
+                              label: `${row.label} · ${fmtDay(a)}`,
                               sectionIndex: row.index,
                             })
                           }
                           title="Afspil sektionens klip efter hinanden"
                         >
-                          ▶ Se sektion
+                          ▶ Se {groupMode === 'recording' ? 'optagelse' : 'sektion'}
                         </button>
                         <button className="link" onClick={() => setIncluded(ids, true)}>
                           Medtag alle
@@ -714,10 +821,10 @@ export default function App() {
                         <button
                           className="small-btn"
                           disabled={running || !inc.length || secClips.some((c) => c.status === 'loading')}
-                          onClick={() => void runExport(secClips, `Sektion ${row.index + 1} (${fmtDay(a)})`)}
+                          onClick={() => void runExport(secClips, `${row.label} (${fmtDay(a)})`)}
                           title="Eksportér kun klippene i denne sektion"
                         >
-                          Eksportér sektion
+                          Eksportér
                         </button>
                       </div>
                     </li>
@@ -741,6 +848,7 @@ export default function App() {
                     key={row.key}
                     clip={c}
                     position={row.position}
+                    single={row.single}
                     selected={c.id === selectedId}
                     isFirst={idx === 0}
                     isLast={idx === clips.length - 1}
@@ -778,6 +886,20 @@ export default function App() {
                 );
               })}
             </ul>
+            {groupMode === 'recording' && singlesMode === 'ignored' && singles.length > 0 && (
+              <p className="singles-hidden muted">
+                {singles.length} enkeltklip er ignoreret og kommer ikke med i eksporten.{' '}
+                <button
+                  className="link"
+                  onClick={() => {
+                    setIncluded(new Set(singles.map((c) => c.id)), true);
+                    setSinglesMode('included');
+                  }}
+                >
+                  Vis og tag dem med
+                </button>
+              </p>
+            )}
             <button className="add-more" onClick={() => fileInput.current?.click()}>
               + Tilføj flere klip eller ZIP-filer (eller træk dem herind)
             </button>
@@ -787,6 +909,14 @@ export default function App() {
             {selected && (!isMobile || editorOpen) && (
               <div className={isMobile ? 'sheet' : 'editor-wrap'} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile || undefined}>
               <TrimEditor
+                link={
+                  groupMode === 'recording' && selectedIndex > 0
+                    ? {
+                        linked: isLinked(clips[selectedIndex - 1], selected),
+                        onChange: (v) => setLinked(clips[selectedIndex - 1], selected, v),
+                      }
+                    : undefined
+                }
                 onClose={isMobile ? () => setEditorOpen(false) : undefined}
                 clip={selected}
                 index={selectedIndex}

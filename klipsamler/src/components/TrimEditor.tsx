@@ -12,10 +12,12 @@ interface Props {
   onSelectOffset: (offset: number) => void;
   /** Sat på telefon, hvor editoren vises som et fuldskærmsvindue. */
   onClose?: () => void;
+  /** Hænger klippet sammen med det forrige? (kun i "Sammenhængende optagelser") */
+  link?: { linked: boolean; onChange: (linked: boolean) => void };
 }
 
 /** Afspiller + præcis trimning (start/slut) af det valgte klip. */
-export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOffset, onClose }: Props) {
+export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOffset, onClose, link }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const rafRef = useRef<number>(0);
   const [time, setTime] = useState(clip.trimStart);
@@ -252,6 +254,23 @@ export function TrimEditor({ clip, index, count, datePref, onChange, onSelectOff
             </span>
           </div>
         </div>
+      )}
+
+      {link && (
+        <label className="link-row">
+          <span>
+            <strong>Fortsætter det forrige klip</strong>
+            <span className="muted small">
+              {link.linked
+                ? ' Del af samme optagelse. Slå fra, hvis det ikke hænger sammen.'
+                : ' Ikke en del af det forrige klips optagelse. Slå til for at sætte dem sammen.'}
+            </span>
+          </span>
+          <span className="toggle">
+            <input type="checkbox" checked={link.linked} onChange={(e) => link.onChange(e.target.checked)} />
+            <span />
+          </span>
+        </label>
       )}
 
       <dl className="meta">

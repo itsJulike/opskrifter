@@ -19,6 +19,8 @@ interface Props {
   onDrop: (e: DragEvent) => void;
   onDragEnd: () => void;
   draggable: boolean;
+  /** Hænger ikke sammen med andre klip (i "Sammenhængende optagelser"). */
+  single: boolean;
   dragging: boolean;
   onHandlePointerDown: (e: PointerEvent) => void;
 }
@@ -92,6 +94,11 @@ export function ClipCard(p: Props) {
         </div>
         <div className="clip-meta muted">
           {clip.width && clip.height ? `${clip.width}×${clip.height}` : '…'} · {formatBytes(clip.size)}
+          {p.single && (
+            <span className="badge warn" title="Hænger ikke sammen med andre klip">
+              enkeltklip
+            </span>
+          )}
           {clip.seenBefore && (
             <span className="badge info" title="Dette klip er importeret i en tidligere session">
               set før

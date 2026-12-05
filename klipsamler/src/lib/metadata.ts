@@ -1,3 +1,4 @@
+import { grabSignatureFrame, signatureTimes, type Signature } from './continuity';
 /**
  * Læsning af metadata direkte i browseren – uden FFmpeg, så importen er hurtig.
  *  - Optagelsestid fra MP4/MOV 'mvhd'-boksen (creation_time).
@@ -116,13 +117,30 @@ export interface BrowserProbe {
   width: number;
   height: number;
   thumb: string | null;
+  sig?: Signature;
+}
+
+/** Hop til et tidspunkt og vent på billedet. false hvis browseren ikke svarer i tide. */
+function seekTo(video: HTMLVideoElement, t: number, timeoutMs = 4000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      window.clearTimeout(timer);
+      video.removeEventListener('seeked', onSeeked);
+      resolve(ok);
+    };
+    const onSeeked = () => done(true);
+    const timer = window.setTimeout(() => done(false), timeoutMs);
+    video.addEventListener('seeked', onSeeked);
+    video.currentTime = t;
+  });
 }
 
 /**
- * Læser varighed og opløsning og laver en thumbnail med et skjult <video>-element.
+ * Læser varighed og opløsning, laver en thumbnail og tager fire små billeder fra start og
+ * slut (til at finde dele af samme optagelse) med et skjult <video>-element.
  * Afvises hvis browseren ikke kan afkode filen (fx HEVC i nogle browsere).
  */
-export function probeInBrowser(url: string, timeoutMs = 20000): Promise<BrowserProbe> {
+export function probeInBrowser(url: string, timeoutMs = 30000): Promise<BrowserProbe> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.muted = true;
@@ -131,62 +149,57 @@ export function probeInBrowser(url: string, timeoutMs = 20000): Promise<BrowserP
     let done = false;
     const timer = window.setTimeout(() => finish(new Error('Tidsgrænse overskredet ved læsning af video')), timeoutMs);
 
-    let seekTimer = 0;
-    function cleanup() {
-      window.clearTimeout(timer);
-      window.clearTimeout(seekTimer);
-      video.removeAttribute('src');
-      video.load();
-    }
     function finish(err: Error | null, value?: BrowserProbe) {
       if (done) return;
       done = true;
-      cleanup();
+      window.clearTimeout(timer);
+      video.removeAttribute('src');
+      video.load();
       if (err) reject(err);
       else resolve(value!);
     }
 
     video.onerror = () => finish(new Error('Browseren kan ikke afspille dette format'));
-    video.onloadedmetadata = () => {
+    video.onloadedmetadata = async () => {
       if (!video.videoWidth || !video.videoHeight) {
         finish(new Error('Browseren kan ikke afkode billedsporet'));
         return;
       }
-      const d = video.duration;
-      const target = isFinite(d) ? Math.min(0.5, d * 0.1) : 0.1;
-      // Safari på iPhone henter nogle gange ikke billeder til skjulte videoer. Så bruger vi
-      // metadata uden thumbnail i stedet for at vente forgæves.
-      seekTimer = window.setTimeout(
-        () =>
-          finish(null, {
-            duration: isFinite(video.duration) ? video.duration : 0,
-            width: video.videoWidth,
-            height: video.videoHeight,
-            thumb: null,
-          }),
-        4000,
-      );
-      video.currentTime = target;
-    };
-    video.onseeked = () => {
+      const duration = isFinite(video.duration) ? video.duration : 0;
+      const base = { duration, width: video.videoWidth, height: video.videoHeight };
+      const times = signatureTimes(duration);
+
+      // Første hop giver også thumbnailen. Svarer Safari ikke (kan ske på iPhone med skjulte
+      // videoer), bruger vi metadata uden billeder i stedet for at vente forgæves.
+      if (!(await seekTo(video, times.s1))) {
+        finish(null, { ...base, thumb: null });
+        return;
+      }
       let thumb: string | null = null;
+      const small = document.createElement('canvas');
+      let s1: Uint8Array;
       try {
-        const maxW = 320;
-        const scale = Math.min(1, maxW / video.videoWidth);
+        const scale = Math.min(1, 320 / video.videoWidth);
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(video.videoWidth * scale);
         canvas.height = Math.round(video.videoHeight * scale);
         canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
         thumb = canvas.toDataURL('image/jpeg', 0.75);
+        s1 = grabSignatureFrame(video, small);
       } catch {
-        thumb = null;
+        finish(null, { ...base, thumb });
+        return;
       }
-      finish(null, {
-        duration: isFinite(video.duration) ? video.duration : 0,
-        width: video.videoWidth,
-        height: video.videoHeight,
-        thumb,
-      });
+
+      const frames: Partial<Signature> = { s1 };
+      for (const key of ['s0', 'e1', 'e0'] as const) {
+        if (!(await seekTo(video, times[key]))) {
+          finish(null, { ...base, thumb }); // uden signatur: klippet regnes som enkeltklip
+          return;
+        }
+        frames[key] = grabSignatureFrame(video, small);
+      }
+      finish(null, { ...base, thumb, sig: frames as Signature });
     };
     video.src = url;
     video.load(); // nødvendigt på iOS, hvor preload ellers kan blive ignoreret

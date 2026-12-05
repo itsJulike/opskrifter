@@ -282,7 +282,8 @@ export function SequencePreview({ clips, width, height, onClose, onEdit, title, 
           </button>
         </div>
         <button className="primary big" onClick={onExport} disabled={exportDisabled}>
-          🎬 Eksportér {title.startsWith('Sektion') ? 'denne sektion' : 'video'}
+          🎬 Eksportér{' '}
+          {title.startsWith('Optagelse') ? 'denne optagelse' : title.startsWith('Sektion') ? 'denne sektion' : 'video'}
         </button>
         <p className="muted small preview-note">
           Forhåndsvisningen viser rækkefølge, trimning og format. Der kan være et kort hak mellem klippene her,

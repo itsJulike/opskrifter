@@ -399,3 +399,13 @@ body.sheet-open { overflow: hidden; }
   .section-actions .small-btn.primary { order: -2; }
   .section-actions .small-btn:not(.primary) { order: -1; }
 }
+
+/* ---------- Sammenhængende optagelser ---------- */
+.link-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px;
+  padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; color: var(--text);
+}
+.link-row .toggle { flex-shrink: 0; }
+.singles-hidden { margin: 14px 4px 0; font-size: 13px; }
+.singles-ask { position: sticky; top: 70px; z-index: 5; }
+@media (max-width: 760px) { .singles-ask { top: 58px; } }

@@ -1,3 +1,5 @@
+import type { Signature } from './lib/continuity';
+
 export type ClipStatus = 'loading' | 'ready' | 'no-preview' | 'error';
 
 /** Hvor et klips tidsstempel kommer fra. */
@@ -29,9 +31,11 @@ export interface Clip {
   seenBefore: boolean;
   /** ZIP-filen klippet kom fra, hvis det kom fra en ZIP. */
   source?: string;
+  /** Små billeder fra start og slut, til at finde dele af samme optagelse. */
+  sig?: Signature;
 }
 
-export type GroupMode = 'none' | 'gap' | 'day';
+export type GroupMode = 'recording' | 'gap' | 'day' | 'none';
 
 export interface ExportSettings {
   /** Den korte side, fx 720 → 720×1280 i portræt. 'auto' = som klippene (højst 720). */
