@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrangeByRecording, continuityScore, findLinks, isSurelyAlone } from '../continuity';
+import { arrangeByRecording, continuityScore, findLinks, isMemory, isSurelyAlone } from '../continuity';
 import { clip, sig, timeOf } from './helpers';
 
 describe('continuityScore', () => {
@@ -68,5 +68,23 @@ describe('isSurelyAlone', () => {
   it('er falsk uden egen signatur', () => {
     const s = clip({ t: 0 });
     expect(isSurelyAlone(s, [s], timeOf)).toBe(false);
+  });
+});
+
+describe('minder (klip over 10,5 sek)', () => {
+  it('Snapchat-dele på ca. 10 sek er ikke minder, længere klip er', () => {
+    expect(isMemory(clip({ duration: 10.007 }))).toBe(false);
+    expect(isMemory(clip({ duration: 10.1 }))).toBe(false);
+    expect(isMemory(clip({ duration: 12 }))).toBe(true);
+  });
+  it('kobles aldrig sammen med andre klip', () => {
+    const m = clip({ id: 'm', t: 0, duration: 30, sig: sig(10, 100) });
+    const b = clip({ id: 'b', t: 0, sig: sig(100, 150) });
+    expect(findLinks([m, b], timeOf).size).toBe(0);
+  });
+  it('tæller ikke som nabo, når et enkeltklip vurderes', () => {
+    const s = clip({ t: 0, sig: sig(10, 10) });
+    const m = clip({ t: 5_000, duration: 30 }); // uden signatur, men et minde
+    expect(isSurelyAlone(s, [s, m], timeOf)).toBe(true);
   });
 });

@@ -26,11 +26,13 @@ try {
 
   const chips = (await page.locator('.chip').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
   console.log('filtre:', chips.join(' | '));
-  assert.deepEqual(chips, ['Alle 2', 'Optagelser 1', 'Enkeltklip 1', 'Tjek 0']);
+  assert.deepEqual(chips, ['Alle 2', 'Optagelser 1', 'Enkeltklip 1', 'Tjek 0', 'Alle', 'Ikke valgt 2', 'Valgt 0']);
   const order = await page.evaluate(() => window.klipsamler.clips.map((c) => c.name));
   console.log('rækkefølge:', order.join(', '));
   assert.deepEqual(order.slice(0, 2), ['b-del.mp4', 'a-del.mp4'], 'delene skal stå i optageorden, ikke navneorden');
 
+  // Intet er valgt fra start: vælg alt.
+  await page.getByRole('button', { name: 'Vælg alle viste' }).click();
   // Standard: hver optagelse for sig, i én ZIP.
   await page.getByRole('button', { name: /Videre til eksport/ }).click();
   await page.getByRole('button', { name: 'Eksportér', exact: true }).click();

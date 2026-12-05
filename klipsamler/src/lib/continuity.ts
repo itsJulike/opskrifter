@@ -81,6 +81,13 @@ export function continuityScore(a: Clip, b: Clip): number | null {
 }
 
 export const MAX_RATIO = 0.95;
+
+/**
+ * Snapchat deler optagelser i stykker på højst ca. 10 sek (målt op til 10,1 sek). Et klip, der er
+ * klart længere, er et "minde": gemt i fuld længde og aldrig en del af en opdelt optagelse.
+ */
+export const MEMORY_MIN_SEC = 10.5;
+export const isMemory = (c: Clip) => (c.duration ?? 0) > MEMORY_MIN_SEC;
 /** Dele af samme optagelse har næsten samme tidsstempel (typisk 0–1 sek imellem). */
 export const WINDOW_MS = 10_000;
 
@@ -92,7 +99,7 @@ export const WINDOW_MS = 10_000;
 export function findLinks(clips: Clip[], timeOf: (c: Clip) => number): Map<string, string> {
   const next = new Map<string, string>();
   const prev = new Map<string, string>();
-  const sorted = [...clips].filter((c) => c.sig).sort((a, b) => timeOf(a) - timeOf(b));
+  const sorted = [...clips].filter((c) => c.sig && !isMemory(c)).sort((a, b) => timeOf(a) - timeOf(b));
 
   const clusters: Clip[][] = [];
   for (const c of sorted) {
@@ -168,7 +175,7 @@ export function isSurelyAlone(clip: Clip, clips: Clip[], timeOf: (c: Clip) => nu
   if (!clip.sig) return false;
   const t = timeOf(clip);
   for (const o of clips) {
-    if (o === clip || Math.abs(timeOf(o) - t) > SURE_WINDOW_MS) continue;
+    if (o === clip || isMemory(o) || Math.abs(timeOf(o) - t) > SURE_WINDOW_MS) continue;
     if (o.status === 'loading' || !o.sig) return false;
     const a = continuityScore(clip, o);
     const b = continuityScore(o, clip);

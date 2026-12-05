@@ -9,7 +9,7 @@ import { makeFixtures } from './fixtures.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const dir = mkdtempSync(join(tmpdir(), 'klip-reg-'));
-const { parts, alone } = makeFixtures(join(dir, 'fx'));
+const { parts, alone, memory } = makeFixtures(join(dir, 'fx'));
 // Snapchat-agtige navne + en syntetisk chat_history.json.
 const snap = {
   p1: join(dir, '2025-06-01_b~DELEN0001.mp4'),
@@ -44,6 +44,8 @@ async function load(page, files, n = files.length) {
   await page.waitForFunction((n) => window.klipsamler?.clips.length === n && window.klipsamler.clips.every((c) => c.status !== 'loading'), n, { timeout: 60000 });
   await page.waitForTimeout(400);
 }
+const checkAll = (page) => page.getByRole('button', { name: 'Vælg alle viste' }).click();
+const chipCount = async (page, name) => Number((await page.locator('.chip', { hasText: new RegExp('^' + name) }).first().innerText()).match(/\d+/)?.[0] ?? -1);
 const clipsOf = (page) => page.evaluate(() => window.klipsamler.clips.map((c) => ({ name: c.name, trimStart: c.trimStart, trimEnd: c.trimEnd, title: c.title, included: c.included })));
 
 async function test(name, fn, opts = {}) {
@@ -85,6 +87,7 @@ await test('Slut-feltet kan tømmes og skrives i', async (page) => {
 
 await test('Gamle eksportresultater fjernes, når man retter noget', async (page) => {
   await load(page, all);
+  await checkAll(page);
   await page.getByRole('button', { name: 'Nej, med i videoen' }).click();
   await page.locator('.entry', { hasText: '2 klip' }).click();
   await page.getByRole('button', { name: 'Eksportér kun denne' }).click();
@@ -98,6 +101,7 @@ await test('Gamle eksportresultater fjernes, når man retter noget', async (page
 
 await test('"Eksportér kun denne" gælder ikke længere efter Tilbage + trin-knappen', async (page) => {
   await load(page, all);
+  await checkAll(page);
   await page.locator('.entry', { hasText: '2 klip' }).click();
   await page.getByRole('button', { name: 'Eksportér kun denne' }).click();
   assert.ok(await page.getByText('Eksportér hele samlingen i stedet').isVisible());
@@ -127,6 +131,7 @@ await test('Mellemrum på en knap trykker på knappen', async (page) => {
 
 await test('Forhåndsvis hele videoen på eksport-trinnet', async (page) => {
   await load(page, all);
+  await checkAll(page);
   await page.getByRole('button', { name: 'Videre til eksport' }).click();
   await page.getByRole('button', { name: /Afspil hele videoen/ }).click();
   assert.ok(await page.locator('.export-preview .timeline .block').count() >= 2);
@@ -134,6 +139,7 @@ await test('Forhåndsvis hele videoen på eksport-trinnet', async (page) => {
 
 await test('Hver optagelse for sig er standard og giver én ZIP med navngivne filer', async (page) => {
   await load(page, all);
+  await checkAll(page);
   assert.equal(await page.locator('.side-ask').count(), 0, 'spørger ikke om enkeltklip, når alt alligevel bliver separate videoer');
   await page.locator('.entry', { hasText: '2 klip' }).click();
   await page.locator('.title-btn').click();
@@ -171,6 +177,7 @@ await test('Samtaler fra chat_history.json', async (page) => {
   const options = await page.locator('.conv-select option').allInnerTexts();
   assert.deepEqual(options, ['Alle samtaler', 'ven_1 (2)', 'Familien (1)']);
   await page.locator('.conv-select select').selectOption('Familien');
+  await checkAll(page);
   assert.equal(await page.locator('.entry').count() + (await page.locator('.single').count()), 1);
   await page.getByRole('button', { name: 'Videre til eksport' }).click();
   assert.ok(await page.getByText('Samtale: Familien').first().isVisible());
@@ -185,6 +192,44 @@ await test('Et "tjek"-klip kan bekræftes som enkeltklip', async (page) => {
   assert.match(await chip.innerText(), /0/);
   assert.ok(await page.locator('.side-ask').isVisible(), 'kan nu eksporteres hver for sig');
 }, { one: true });
+
+await test('Intet er valgt fra start, og Ikke valgt viser hvor langt man er', async (page) => {
+  await load(page, all);
+  assert.equal(await chipCount(page, 'Ikke valgt'), 2);
+  assert.equal(await chipCount(page, 'Valgt'), 0);
+  await page.locator('.chip', { hasText: 'Ikke valgt' }).click();
+  await page.locator('.entry-row .check').first().click();
+  assert.equal(await chipCount(page, 'Ikke valgt'), 1);
+  assert.equal(await page.locator('.entry-row').count(), 1, 'den valgte forsvinder fra "Ikke valgt"');
+  await page.locator('.entry-row .check').first().click();
+  assert.ok(await page.getByText('Du har været hele listen igennem.').isVisible());
+  await page.getByRole('button', { name: 'Videre til eksport' }).click();
+  assert.ok(await page.getByText(/Du får 2 videoer/).isVisible());
+});
+
+await test('Klip over 10,5 sek er minder', async (page) => {
+  await load(page, [...all, memory]);
+  assert.equal(await chipCount(page, 'Minder'), 1);
+  assert.ok(await page.locator('.entry-row', { hasText: 'minde' }).isVisible());
+  assert.equal(await chipCount(page, 'Ikke valgt'), 2, 'minder tæller ikke med som "mangler"');
+});
+
+await test('Krydset fjerner fra listen, kan fortrydes og huskes ved næste import', async (page) => {
+  await load(page, all);
+  const before = await page.locator('.entry-row').count();
+  await page.locator('.entry-row').first().hover();
+  await page.locator('.entry-row .drop').first().click();
+  assert.equal(await page.locator('.entry-row').count(), before - 1);
+  await page.getByRole('button', { name: 'Fortryd' }).click();
+  assert.equal(await page.locator('.entry-row').count(), before);
+  await page.locator('.entry-row').first().hover();
+  await page.locator('.entry-row .drop').first().click();
+  const left = await page.evaluate(() => window.klipsamler.clips.length);
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await load(page, all, left);
+  assert.ok(await page.getByText(/du har fjernet før, er sprunget over/).isVisible());
+});
 
 await test('Telefon: bundbjælke og trykflader på mindst 44 px', async (page) => {
   await load(page, all);

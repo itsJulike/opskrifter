@@ -21,5 +21,9 @@ export function makeFixtures(dir) {
     ff(['-ss', '3', '-i', full, '-t', '3', ...enc, '-metadata', `creation_time=${t}`, p2]);
     ff(['-f', 'lavfi', '-i', 'mandelbrot=size=480x854:rate=30', ...tone, '-t', '3', ...enc, '-metadata', 'creation_time=2025-06-01T12:10:00.000000Z', alone]);
   }
-  return { parts: [p2, p1], alone };
+  const memory = join(dir, 'minde.mp4');
+  if (!existsSync(memory)) {
+    ff(['-f', 'lavfi', '-i', 'smptebars=size=480x854:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=13', '-t', '12', ...enc, '-metadata', 'creation_time=2025-06-01T13:00:00.000000Z', memory]);
+  }
+  return { parts: [p2, p1], alone, memory };
 }

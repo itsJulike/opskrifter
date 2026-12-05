@@ -46,6 +46,13 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   Valget om enkeltklip gælder også klip, du importerer bagefter.
 - **Pauser:** Mellem optagelserne i sidepanelet vises, hvor lang pause der er, når den er længere
   end tærsklen (kan ændres i menuen ⋯).
+- **Flueben:** Intet er valgt til eksport fra start. Sæt flueben ved de optagelser og klip, der skal
+  med (eller "Vælg alle viste"). Filtrene "Ikke valgt" og "Valgt" viser, hvor langt du er, og øverst
+  står fx "12 af 276 valgt". Krydset på en optagelse fjerner den fra listen. Det kan fortrydes, og
+  appen husker det, så den springes over, næste gang du importerer de samme filer.
+- **Minder:** Klip over 10,5 sekunder får mærket "minde". Snapchat deler kun optagelser i stykker på
+  op til ca. 10 sekunder, så et længere klip er allerede i fuld længde. Minder kobles aldrig sammen
+  med andre klip, har deres eget filter og tæller ikke med under "Ikke valgt".
 - **Gennemse:** Vælg en optagelse i sidepanelet. Den afspilles i ét stræk med trimningen, og
   tidslinjen under afspilleren viser klippene som blokke. Den grønne markør mellem to klip betyder
   "glidende overgang". Klik på den for at dele optagelsen op. "Med i videoen" og "Eksportér kun

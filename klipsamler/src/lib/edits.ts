@@ -6,14 +6,17 @@
 import type { Clip } from '../types';
 import { fingerprint } from './history';
 
-const KEY = 'klipsamler:edits:v1';
+const KEY = 'klipsamler:edits:v2';
 const MAX_CLIPS = 5000;
 
 export interface ClipEdit {
   title?: string;
   trimStart?: number;
   trimEnd?: number;
-  excluded?: true;
+  /** Valgt til eksport (flueben). Standard er ikke valgt. */
+  checked?: true;
+  /** Fjernet fra listen med krydset: springes over ved næste import. */
+  removed?: true;
   /** Brugeren har bekræftet, at klippet står alene. */
   alone?: true;
 }
@@ -44,7 +47,7 @@ export function editOf(c: Clip, alone: boolean): ClipEdit | null {
   if (c.title?.trim()) e.title = c.title.trim();
   if (c.trimStart > 0.0005) e.trimStart = c.trimStart;
   if (c.trimEnd != null) e.trimEnd = c.trimEnd;
-  if (!c.included && c.status !== 'error') e.excluded = true;
+  if (c.included && c.status !== 'error') e.checked = true;
   if (alone) e.alone = true;
   return Object.keys(e).length ? e : null;
 }
@@ -87,7 +90,7 @@ export function applyEdit(c: Clip, e: ClipEdit | undefined): Clip {
     title: e.title ?? c.title,
     trimStart: e.trimStart ?? c.trimStart,
     trimEnd: e.trimEnd ?? c.trimEnd,
-    included: e.excluded ? false : c.included,
+    included: !!e.checked,
   };
 }
 
@@ -100,6 +103,28 @@ export function linkKeys(list: string[], clips: Clip[]): string[] {
     const ib = idOf.get(b);
     return ia && ib ? [`${ia}|${ib}`] : [];
   });
+}
+
+/** Husk at disse klip er fjernet fra listen (de springes over ved næste import). */
+export function rememberRemoved(clips: Clip[]) {
+  const stored = loadEdits();
+  for (const c of clips) stored.clips[fpOf(c)] = { removed: true };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(stored));
+  } catch {
+    /* ikke kritisk */
+  }
+}
+
+/** Glem at disse klip er fjernet (fortryd). */
+export function forgetRemoved(clips: Clip[]) {
+  const stored = loadEdits();
+  for (const c of clips) if (stored.clips[fpOf(c)]?.removed) delete stored.clips[fpOf(c)];
+  try {
+    localStorage.setItem(KEY, JSON.stringify(stored));
+  } catch {
+    /* ikke kritisk */
+  }
 }
 
 export function forgetEdits() {

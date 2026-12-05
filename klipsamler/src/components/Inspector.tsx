@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Clip, DatePreference } from '../types';
 import { DATE_SOURCE_LABEL, clipDate, fmtDay, fmtTime, formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 import { RangeSlider } from './RangeSlider';
-import { Alert, Close, Down, Play, Trash, Up } from './Icons';
+import { Alert, Close, Down, Info, Play, Trash, Up } from './Icons';
 
 interface Props {
   clip: Clip;
@@ -17,6 +17,8 @@ interface Props {
   single: 'sure' | 'unsure' | false;
   /** Brugeren bekræfter, at et "tjek"-klip står alene. */
   onConfirmAlone: () => void;
+  /** Over 10,5 sek: et minde i fuld længde. */
+  memory: boolean;
   onMove: (delta: number) => void;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -74,7 +76,7 @@ function TimeField({ label, value, max, onCommit }: { label: string; value: numb
 }
 
 /** Det valgte klip: med i videoen, beskæring, sammenhæng og metadata. */
-export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onConfirmAlone, onMove, canMoveUp, canMoveDown, onRemove, onClose }: Props) {
+export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onConfirmAlone, memory, onMove, canMoveUp, canMoveDown, onRemove, onClose }: Props) {
   const duration = clip.duration ?? 0;
   const start = clip.trimStart;
   const end = clip.trimEnd ?? duration;
@@ -110,6 +112,15 @@ export function Inspector({ clip, position, count, datePref, onChange, onPreview
         )}
       </header>
 
+      {memory && (
+        <p className="callout">
+          <Info />
+          <span>
+            <strong>Minde.</strong> Klippet er over 10 sekunder, så det er gemt i fuld længde og behøver ikke at blive samlet
+            med noget. Sæt kun flueben, hvis du vil have det med i eksporten alligevel.
+          </span>
+        </p>
+      )}
       {single === 'unsure' && (
         <p className="callout warn">
           <Alert />
@@ -130,7 +141,7 @@ export function Inspector({ clip, position, count, datePref, onChange, onPreview
       )}
 
       <label className="row-toggle">
-        <span>Med i videoen</span>
+        <span>Klippet med i eksporten</span>
         <input
           type="checkbox"
           className="switch"

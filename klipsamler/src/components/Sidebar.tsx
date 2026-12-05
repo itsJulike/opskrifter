@@ -1,16 +1,17 @@
 import type { Clip, DatePreference } from '../types';
 import { clipDate, fmtTime, formatDuration, formatGap, trimmedDuration } from '../lib/format';
-import { Alert, Plus } from './Icons';
+import { Alert, Check, Close, Plus } from './Icons';
 
 export interface Entry {
   key: string;
-  kind: 'recording' | 'single' | 'unsure';
+  kind: 'recording' | 'single' | 'unsure' | 'memory';
   label: string;
   /** Standardnavnet (fx "Optagelse 3"), når brugeren har givet sit eget. */
   fallback?: string;
   clips: Clip[];
 }
-export type Filter = 'all' | 'recording' | 'single' | 'unsure';
+export type Filter = 'all' | 'recording' | 'single' | 'unsure' | 'memory';
+export type Pick = 'any' | 'checked' | 'unchecked';
 export type SidebarItem = { type: 'entry'; entry: Entry } | { type: 'gap'; key: string; ms: number };
 
 interface Props {
@@ -36,6 +37,14 @@ interface Props {
   filter: Filter;
   counts: Record<Filter, number>;
   onFilter: (f: Filter) => void;
+  pick: Pick;
+  onPick: (p: Pick) => void;
+  pickCounts: { checked: number; unchecked: number };
+  onToggle: (e: Entry) => void;
+  onRemove: (e: Entry) => void;
+  onCheckVisible: (on: boolean) => void;
+  visibleCount: number;
+  visibleChecked: number;
 }
 
 const FILTERS: [Filter, string][] = [
@@ -43,6 +52,12 @@ const FILTERS: [Filter, string][] = [
   ['recording', 'Optagelser'],
   ['single', 'Enkeltklip'],
   ['unsure', 'Tjek'],
+  ['memory', 'Minder'],
+];
+const PICKS: [Pick, string][] = [
+  ['any', 'Alle'],
+  ['unchecked', 'Ikke valgt'],
+  ['checked', 'Valgt'],
 ];
 
 const shortDay = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short' });
@@ -108,7 +123,7 @@ export function Sidebar(p: Props) {
 
       {(
         <div className="filters" role="group" aria-label="Filtrér">
-          {FILTERS.map(([f, label]) => (
+          {FILTERS.filter(([f]) => f !== 'memory' || p.counts.memory > 0).map(([f, label]) => (
             <button
               key={f}
               className={`chip ${p.filter === f ? 'on' : ''} ${f === 'unsure' && p.counts.unsure ? 'warn' : ''}`}
@@ -121,6 +136,20 @@ export function Sidebar(p: Props) {
           ))}
         </div>
       )}
+
+      <div className="filters picks" role="group" aria-label="Filtrér på flueben">
+        {PICKS.map(([k, label]) => (
+          <button key={k} className={`chip ${p.pick === k ? 'on' : ''}`} aria-pressed={p.pick === k} onClick={() => p.onPick(k)}>
+            {label}
+            {k !== 'any' && <span className="count">{p.pickCounts[k]}</span>}
+          </button>
+        ))}
+        {p.visibleCount > 0 && (
+          <button className="text-btn check-all" onClick={() => p.onCheckVisible(p.visibleChecked < p.visibleCount)}>
+            {p.visibleChecked < p.visibleCount ? 'Vælg alle viste' : 'Fravælg alle viste'}
+          </button>
+        )}
+      </div>
 
       {p.loading && (
         <div className="side-loading" role="status">
@@ -144,28 +173,39 @@ export function Sidebar(p: Props) {
             );
           const e = it.entry;
           const inc = e.clips.filter((c) => c.included);
+          const checked = inc.length > 0;
+          const partial = checked && inc.length < e.clips.filter((c) => c.status !== 'error').length;
           const ms = clipDate(e.clips[0], p.datePref).ms;
-          const dur = inc.reduce((a, c) => a + trimmedDuration(c), 0);
+          const dur = (checked ? inc : e.clips).reduce((a, c) => a + trimmedDuration(c), 0);
           return (
-            <li key={e.key}>
+            <li key={e.key} className={`entry-row ${e.key === p.activeKey ? 'on' : ''} ${checked ? 'checked' : ''}`}>
               <button
-                className={`entry ${e.key === p.activeKey ? 'on' : ''} ${inc.length ? '' : 'off'}`}
-                onClick={() => p.onSelect(e)}
-                aria-current={e.key === p.activeKey}
+                className={`check ${checked ? 'on' : ''} ${partial ? 'partial' : ''}`}
+                role="checkbox"
+                aria-checked={partial ? 'mixed' : checked}
+                aria-label={`${e.label} med i eksporten`}
+                onClick={() => p.onToggle(e)}
               >
+                {checked && (partial ? <span className="dash" /> : <Check size={14} />)}
+              </button>
+              <button className="entry" onClick={() => p.onSelect(e)} aria-current={e.key === p.activeKey}>
                 <Thumbs clips={e.clips} />
                 <span className="entry-text">
                   <span className="entry-name">
                     {e.label}
                     {e.fallback && <span className="muted fallback"> · {e.fallback}</span>}
                     {e.kind === 'unsure' && <span className="tag warn">tjek</span>}
+                    {e.kind === 'memory' && <span className="tag info">minde</span>}
                   </span>
                   <span className="muted small">
                     {shortDay.format(ms)} · {fmtTime(ms)}
                     {e.clips.length > 1 ? ` · ${e.clips.length} klip` : ''}
                   </span>
                 </span>
-                <span className="mono muted small">{inc.length ? formatDuration(dur) : 'fravalgt'}</span>
+                <span className="mono muted small">{formatDuration(dur)}</span>
+              </button>
+              <button className="drop" onClick={() => p.onRemove(e)} aria-label={`Fjern ${e.label} fra listen`} title="Fjern fra listen">
+                <Close size={14} />
               </button>
             </li>
           );
@@ -187,6 +227,11 @@ export function Sidebar(p: Props) {
                 aria-label={`Enkeltklip kl. ${fmtTime(clipDate(c, p.datePref).ms)}`}
               >
                 {c.thumb ? <img src={c.thumb} alt="" /> : <span className="ph" />}
+                {c.included && (
+                  <span className="single-check" aria-hidden>
+                    <Check size={10} />
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -197,7 +242,11 @@ export function Sidebar(p: Props) {
         </section>
       )}
 
-      {p.items.length === 0 && !(p.separated && p.separated.length) && <p className="muted small side-empty">Ingen klip i dette filter.</p>}
+      {p.items.length === 0 && !(p.separated && p.separated.length) && (
+        <p className="muted small side-empty">
+          {p.pick === 'unchecked' && p.pickCounts.checked > 0 ? 'Du har været hele listen igennem.' : 'Ingen klip i dette filter.'}
+        </p>
+      )}
 
       {p.unsure.length > 0 && p.filter !== 'unsure' && (
         <button

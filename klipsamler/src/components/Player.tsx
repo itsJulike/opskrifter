@@ -46,6 +46,9 @@ export function Player(p: Props) {
   const { clips, currentId, onCurrentChange } = p;
   const items = useMemo<Item[]>(() => {
     let offset = 0;
+    // Er ingen af klippene valgt til eksport, afspilles de alle (man er ved at gennemse dem).
+    // Er nogle valgt, springes de fravalgte over, så man ser resultatet.
+    const anyIncluded = clips.some((c) => c.included);
     return clips.map((clip) => {
       const start = clip.trimStart;
       const dur = trimmedDuration(clip);
@@ -56,7 +59,7 @@ export function Player(p: Props) {
         dur,
         offset,
         playable: clip.status === 'ready',
-        skip: !clip.included || clip.status === 'error' || clip.status === 'loading',
+        skip: (anyIncluded && !clip.included) || clip.status === 'error' || clip.status === 'loading',
       };
       offset += dur;
       return item;

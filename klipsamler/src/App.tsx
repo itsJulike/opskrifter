@@ -5,15 +5,15 @@ import { clipDate, fmtTime, formatDuration, sameDay, trimmedDuration } from './l
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
 import { safeName, stampOf, withTitle } from './lib/names';
 import { conversationFor, parseChatHistory, type ChatIndex } from './lib/chat';
-import { applyEdit, forgetEdits, fpOf, linkKeys, loadEdits, saveEdits } from './lib/edits';
+import { applyEdit, forgetEdits, forgetRemoved, fpOf, linkKeys, loadEdits, rememberRemoved, saveEdits } from './lib/edits';
 import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { fingerprint, forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { keepScreenOn } from './lib/wakelock';
-import { arrangeByRecording, continuityScore, findLinks, isSurelyAlone } from './lib/continuity';
+import { arrangeByRecording, continuityScore, findLinks, isMemory, isSurelyAlone } from './lib/continuity';
 import { Player, type PlayerApi } from './components/Player';
 import { Inspector } from './components/Inspector';
-import { AskCard, Sidebar, type Entry, type Filter, type SidebarItem } from './components/Sidebar';
+import { AskCard, Sidebar, type Entry, type Filter, type Pick, type SidebarItem } from './components/Sidebar';
 import { ExportStep, type ExportPhase, type ExportResult } from './components/ExportStep';
 import { ImportStep } from './components/ImportStep';
 import { Arrow, Check, ChevronLeft, ChevronRight, Lock, Logo, More, Plus, Scissors } from './components/Icons';
@@ -149,6 +149,10 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  /** Filter på flueben: alle, valgte eller ikke valgte. */
+  const [pick, setPick] = useState<Pick>('any');
+  /** Sidst fjernede optagelse, så den kan fortrydes. */
+  const [undo, setUndo] = useState<{ label: string; clips: { clip: Clip; index: number }[] } | null>(null);
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
@@ -306,7 +310,13 @@ export default function App() {
       const files = all.filter(looksLikeVideo);
       skipped.push(...all.filter((f) => !looksLikeVideo(f)).map((f) => `${f.name}: ikke en videofil`));
       const existing = new Set(clipsRef.current.map((c) => `${c.name}|${c.size}|${c.file.lastModified}`));
+      const storedEdits = loadEdits();
+      let skippedRemoved = 0;
       const fresh = files.filter((f) => {
+        if (storedEdits.clips[fingerprint(f.name, f.size)]?.removed) {
+          skippedRemoved++;
+          return false;
+        }
         const key = `${f.name}|${f.size}|${f.lastModified}`;
         if (existing.has(key)) {
           skipped.push(`${f.name}: er allerede indlæst`);
@@ -315,6 +325,7 @@ export default function App() {
         existing.add(key);
         return true;
       });
+      if (skippedRemoved) notes.push(`${skippedRemoved} klip, du har fjernet før, er sprunget over`);
       setImportErrors(skipped);
       setImportNotes(notes);
       if (!fresh.length) {
@@ -343,7 +354,8 @@ export default function App() {
             dates,
             thumb: null,
             status: 'loading',
-            included: true,
+            // Intet er valgt til eksport, før man sætter flueben.
+            included: false,
             trimStart: 0,
             trimEnd: null,
             seenBefore: seenBefore(file.name, file.size),
@@ -501,7 +513,9 @@ export default function App() {
   const sureSingleIds = useMemo(() => {
     const timeOf = (c: Clip) => clipDate(c, datePref).ms;
     const manual = (id: string) => [...breaks].some((k) => k.split('|').includes(id));
-    return new Set(singles.filter((c) => confirmedAlone.has(c.id) || manual(c.id) || isSurelyAlone(c, clips, timeOf)).map((c) => c.id));
+    return new Set(
+      singles.filter((c) => !isMemory(c) && (confirmedAlone.has(c.id) || manual(c.id) || isSurelyAlone(c, clips, timeOf))).map((c) => c.id),
+    );
   }, [singles, clips, breaks, confirmedAlone]);
   // ---------- Samtaler (fra chat_history.json) ----------
   const convOf = useMemo(() => {
@@ -521,7 +535,7 @@ export default function App() {
   const inConv = useCallback((c: Clip) => !activeConversation || convOf.get(c.id) === activeConversation, [activeConversation, convOf]);
 
   const sureSingles = useMemo(() => singles.filter((c) => sureSingleIds.has(c.id) && inConv(c)), [singles, sureSingleIds, inConv]);
-  const singleKind = (c: Clip): Single => (sureSingleIds.has(c.id) ? 'sure' : c.status === 'error' ? false : 'unsure');
+  const singleKind = (c: Clip): Single => (sureSingleIds.has(c.id) ? 'sure' : c.status === 'error' || isMemory(c) ? false : 'unsure');
   /** Klip, der eksporteres hver for sig og derfor ikke kommer med i den samlede video. */
   const separated = singlesMode === 'separate' ? sureSingleIds : null;
   const mainClips = useMemo(() => clips.filter((c) => inConv(c) && !separated?.has(c.id)), [clips, separated, inConv]);
@@ -538,8 +552,14 @@ export default function App() {
     sections.forEach((sec) => {
       // Et klip, der ikke kunne læses, kan ikke tjekkes – det er bare et (fravalgt) enkeltklip.
       const kind: Entry['kind'] =
-        sec.length > 1 ? 'recording' : sureSingleIds.has(sec[0].id) || sec[0].status === 'error' ? 'single' : 'unsure';
-      const label = kind === 'recording' ? `Optagelse ${++recNo}` : 'Enkeltklip';
+        sec.length > 1
+          ? 'recording'
+          : isMemory(sec[0])
+            ? 'memory'
+            : sureSingleIds.has(sec[0].id) || sec[0].status === 'error'
+              ? 'single'
+              : 'unsure';
+      const label = kind === 'recording' ? `Optagelse ${++recNo}` : kind === 'memory' ? 'Minde' : 'Enkeltklip';
       if (separated?.has(sec[0].id) || !sec.some(inConv)) return;
       if (last) {
         const gap = timeOf(sec[0]) - timeOf(last);
@@ -581,20 +601,65 @@ export default function App() {
     recording: entries.filter((e) => e.kind === 'recording').length,
     single: entries.filter((e) => e.kind === 'single').length + (separatedClips?.length ?? 0),
     unsure: entries.filter((e) => e.kind === 'unsure').length,
+    memory: entries.filter((e) => e.kind === 'memory').length,
+  };
+  const isChecked = (e: Entry) => e.clips.some((c) => c.included);
+  // Minder er allerede i fuld længde: de tæller ikke med som "mangler", medmindre man ser på minderne.
+  const countsAsTodo = (e: Entry) => e.kind !== 'memory' || activeFilter === 'memory';
+  const pickOk = (e: Entry) => pick === 'any' || (pick === 'checked' ? isChecked(e) : !isChecked(e) && countsAsTodo(e));
+  const kindOk = (e: Entry) => activeFilter === 'all' || e.kind === activeFilter;
+  const allEntries: Entry[] = [...entries, ...(separatedClips ?? []).map(sepEntry)];
+  const inKind = allEntries.filter(kindOk);
+  const pickCounts = {
+    checked: inKind.filter(isChecked).length,
+    unchecked: inKind.filter((e) => !isChecked(e) && countsAsTodo(e)).length,
   };
   const visibleItems: SidebarItem[] =
-    activeFilter === 'all'
+    activeFilter === 'all' && pick === 'any'
       ? sideItems
-      : entries.filter((e) => e.kind === activeFilter).map((entry) => ({ type: 'entry', entry }));
+      : entries.filter((e) => kindOk(e) && pickOk(e)).map((entry) => ({ type: 'entry', entry }));
   const showSeparated = activeFilter === 'all' || activeFilter === 'single';
+  const visibleSeparated = showSeparated && separatedClips ? separatedClips.filter((c) => pickOk(sepEntry(c))) : null;
   const navList: Entry[] = [
     ...visibleItems.flatMap((it) => (it.type === 'entry' ? [it.entry] : [])),
-    ...(showSeparated && separatedClips ? separatedClips.map(sepEntry) : []),
+    ...(visibleSeparated ?? []).map(sepEntry),
   ];
   const navIndex = activeEntry ? navList.findIndex((e) => e.key === activeEntry.key) : -1;
   const goEntry = (delta: number) => {
-    const next = navList[(navIndex < 0 ? (delta > 0 ? -1 : navList.length) : navIndex) + delta];
+    let next: Entry | undefined;
+    if (navIndex >= 0) next = navList[navIndex + delta];
+    else if (activeEntry) {
+      // Den valgte er faldet ud af filteret (fx lige sat flueben ved "Ikke valgt"): gå til nabo i tid.
+      const t = timeOf(activeEntry.clips[0]);
+      next = delta > 0 ? navList.find((e) => timeOf(e.clips[0]) > t) : [...navList].reverse().find((e) => timeOf(e.clips[0]) < t);
+    } else next = navList[0];
     if (next) setSelectedId(next.clips[0].id);
+  };
+  const toggleEntry = (e: Entry) => setIncluded(new Set(e.clips.map((c) => c.id)), !isChecked(e));
+  const checkVisible = (on: boolean) => setIncluded(new Set(navList.flatMap((e) => e.clips.map((c) => c.id))), on);
+  /** Fjern en optagelse fra listen (huskes til næste import). Kan fortrydes. */
+  const removeEntry = (e: Entry) => {
+    const ids = new Set(e.clips.map((c) => c.id));
+    const removed = clips.flatMap((clip, index) => (ids.has(clip.id) ? [{ clip, index }] : []));
+    if (activeEntry?.key === e.key) {
+      const i = navList.findIndex((x) => x.key === e.key);
+      const nb = navList[i + 1] ?? navList[i - 1];
+      setSelectedId(nb && nb.key !== e.key ? nb.clips[0].id : null);
+    }
+    setClips((cs) => cs.filter((c) => !ids.has(c.id)));
+    rememberRemoved(removed.map((r) => r.clip));
+    setUndo({ label: e.label, clips: removed });
+  };
+  const undoRemove = () => {
+    if (!undo) return;
+    setClips((cs) => {
+      const next = [...cs];
+      for (const { clip, index } of undo.clips) next.splice(Math.min(index, next.length), 0, clip);
+      return next;
+    });
+    forgetRemoved(undo.clips.map((r) => r.clip));
+    setSelectedId(undo.clips[0].clip.id);
+    setUndo(null);
   };
   // Et filter, der ikke længere har klip, falder tilbage til "Alle".
   useEffect(() => {
@@ -631,16 +696,15 @@ export default function App() {
     singlesMode === 'ask' && outputMode === 'one' && sureSingles.length > 0 && !loadingCount
       ? { count: sureSingles.length, onYes: () => setSinglesMode('separate'), onNo: () => setSinglesMode('included') }
       : null;
-  const recordingsCount = entries.filter((e) => e.kind === 'recording').length;
-  const unsure = singles.filter((c) => !sureSingleIds.has(c.id) && c.status !== 'error' && inConv(c));
+  const unsure = singles.filter((c) => !sureSingleIds.has(c.id) && c.status !== 'error' && !isMemory(c) && inConv(c));
   const anyManualOrder = useMemo(() => {
     for (let i = 1; i < clips.length; i++) if (timeOf(clips[i]) < timeOf(clips[i - 1])) return true;
     return false;
   }, [clips, timeOf]);
   const mainIncluded = mainClips.filter((c) => c.included);
-  const summary = `${recordingsCount} ${recordingsCount === 1 ? 'optagelse' : 'optagelser'} · ${formatDuration(
-    mainIncluded.reduce((a, c) => a + trimmedDuration(c), 0),
-  )} i alt`;
+  const checkedCount = allEntries.filter(isChecked).length;
+  const todoTotal = allEntries.filter((e) => e.kind !== 'memory' || isChecked(e)).length;
+  const summary = `${checkedCount} af ${todoTotal} valgt · ${formatDuration(mainIncluded.reduce((a, c) => a + trimmedDuration(c), 0))}`;
 
   // ---------- Eksport ----------
   /** Hver optagelse og hvert enkeltklip som sin egen video, i tidsorden – til "hver for sig". */
@@ -821,7 +885,7 @@ export default function App() {
   const activeClips = activeEntry?.clips ?? [];
   const activeIncluded = activeClips.filter(includable);
   const frame = targetSize(activeIncluded.length ? activeIncluded : activeClips, settings);
-  const activeAll = activeClips.length > 0 && activeClips.every((c) => c.included);
+  const activeAll = activeClips.some((c) => c.included);
   const isSeparatedActive = !!activeEntry && activeEntry.key.startsWith('single-');
   const activeMs = activeClips[0] ? timeOf(activeClips[0]) : 0;
   const activeDur = activeIncluded.reduce((a, c) => a + trimmedDuration(c), 0);
@@ -845,6 +909,7 @@ export default function App() {
             : undefined
         }
         single={activeClips.length === 1 ? singleKind(selected) : false}
+        memory={isMemory(selected)}
         onConfirmAlone={() => setConfirmedAlone((s) => new Set(s).add(selected.id))}
         onMove={(d) => moveClip(selected.id, d)}
         canMoveUp={selectedIndex > 0}
@@ -869,6 +934,21 @@ export default function App() {
           <button className="text-btn" onClick={() => setImportNotes([])}>
             Luk
           </button>
+        </div>
+      )}
+      {undo && (
+        <div className="notice">
+          <span>
+            <strong>{undo.label}</strong> er fjernet fra listen.
+          </span>
+          <span className="btn-row">
+            <button className="btn small" onClick={undoRemove}>
+              Fortryd
+            </button>
+            <button className="text-btn" onClick={() => setUndo(null)}>
+              Luk
+            </button>
+          </span>
         </div>
       )}
       {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
@@ -1009,7 +1089,7 @@ export default function App() {
             activeKey={activeEntry?.key ?? null}
             onSelect={(e) => setSelectedId(e.clips[0].id)}
             datePref={datePref}
-            separated={showSeparated ? separatedClips : null}
+            separated={visibleSeparated}
             selectedId={selectedId}
             onSelectClip={(id) => setSelectedId(id)}
             onUnseparate={() => setSinglesMode('included')}
@@ -1017,6 +1097,14 @@ export default function App() {
             loading={loadingCount ? { done: clips.length - loadingCount, total: clips.length } : null}
             unsure={unsure}
             filter={activeFilter}
+            pick={pick}
+            onPick={setPick}
+            pickCounts={pickCounts}
+            onToggle={toggleEntry}
+            onRemove={removeEntry}
+            onCheckVisible={checkVisible}
+            visibleCount={navList.length}
+            visibleChecked={navList.filter(isChecked).length}
             counts={counts}
             onFilter={setFilter}
           />
@@ -1075,7 +1163,7 @@ export default function App() {
                         checked={activeAll}
                         onChange={() => setIncluded(new Set(activeClips.map((c) => c.id)), !activeAll)}
                       />
-                      Med i videoen
+                      Med i eksporten
                     </label>
                     {!isSeparatedActive && activeClips.length > 1 && (
                       <button
