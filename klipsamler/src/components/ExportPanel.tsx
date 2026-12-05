@@ -76,10 +76,17 @@ export function ExportPanel(p: Props) {
         <label>
           Format
           <select value={p.settings.orientation} onChange={(e) => set('orientation', e.target.value as ExportSettings['orientation'])} disabled={p.running}>
-            <option value="auto">Automatisk (efter flest klip)</option>
+            <option value="auto">Som klippene</option>
             <option value="portrait">Stående 9:16</option>
             <option value="landscape">Liggende 16:9</option>
             <option value="square">Kvadratisk 1:1</option>
+          </select>
+        </label>
+        <label>
+          Kanter
+          <select value={p.settings.fit} onChange={(e) => set('fit', e.target.value as ExportSettings['fit'])} disabled={p.running}>
+            <option value="fill">Fyld billedet (beskær kanter)</option>
+            <option value="fit">Vis hele billedet (sorte kanter)</option>
           </select>
         </label>
         <label>

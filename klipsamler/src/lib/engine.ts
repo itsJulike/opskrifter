@@ -216,20 +216,39 @@ export function autoShortSide(clips: Clip[]): 480 | 720 {
 }
 
 export function targetSize(clips: Clip[], s: ExportSettings): { w: number; h: number } {
+  const sized = clips.filter((c) => c.width && c.height);
   let orientation = s.orientation;
   if (orientation === 'auto') {
     let portrait = 0;
     let landscape = 0;
-    for (const c of clips) {
-      if (!c.width || !c.height) continue;
-      if (c.height > c.width) portrait++;
-      else if (c.width > c.height) landscape++;
+    for (const c of sized) {
+      if (c.height! > c.width!) portrait++;
+      else if (c.width! > c.height!) landscape++;
     }
     orientation = landscape > portrait ? 'landscape' : 'portrait';
   }
   const short = s.shortSide === 'auto' ? autoShortSide(clips) : s.shortSide;
-  const long = Math.round((short * 16) / 9 / 2) * 2;
   if (orientation === 'square') return { w: short, h: short };
+
+  // Forholdet lang/kort side. Automatisk: klippenes eget (det mest brugte, vægtet efter
+  // varighed), så fx Snapchats høje 9:19-klip ikke får sorte kanter i en 9:16-ramme.
+  let ratio = 16 / 9;
+  if (s.orientation === 'auto') {
+    const votes = new Map<number, number>();
+    const sums = new Map<number, number>();
+    for (const c of sized) {
+      const r = Math.max(c.width!, c.height!) / Math.min(c.width!, c.height!);
+      if (orientation === 'portrait' ? c.height! < c.width! : c.width! < c.height!) continue;
+      const key = Math.round(r * 50) / 50;
+      const v = trimmedDuration(c) || 1;
+      votes.set(key, (votes.get(key) ?? 0) + v);
+      sums.set(key, (sums.get(key) ?? 0) + r * v);
+    }
+    let best = 0;
+    for (const [k, v] of votes) if (v > best) [best, ratio] = [v, sums.get(k)! / v];
+    ratio = Math.min(2.4, Math.max(1, ratio));
+  }
+  const long = Math.round((short * ratio) / 2) * 2;
   return orientation === 'portrait' ? { w: short, h: long } : { w: long, h: short };
 }
 
@@ -285,8 +304,12 @@ async function doExport({ clips, settings, onProgress, signal }: ExportJob): Pro
     await ff.writeFile('/silence.wav', silentWav());
 
     const vf = [
-      `scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=bicubic`,
-      `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black`,
+      ...(settings.fit === 'fill'
+        ? [`scale=${w}:${h}:force_original_aspect_ratio=increase:flags=bicubic`, `crop=${w}:${h}`]
+        : [
+            `scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=bicubic`,
+            `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black`,
+          ]),
       'setsar=1',
       `fps=${fps}`,
       'format=yuv420p',

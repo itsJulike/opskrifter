@@ -48,8 +48,11 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
   Genveje: `mellemrum` afspiller, `I`/`O` sætter start/slut, `←`/`→` går én frame (med `shift` ét
   sekund), og `↑`/`↓` vælger forrige/næste klip.
 - **Eksport:** Alle klip normaliseres til samme format: H.264 (yuv420p), AAC i 48 kHz stereo,
-  fast framerate og samme opløsning. Klip med et andet billedformat får sorte kanter
-  (letterbox/pillarbox), og klip uden lyd får stille lyd. Derefter samles de uden at blive kodet igen.
+  fast framerate og samme opløsning. Formatet "Som klippene" bruger klippenes eget billedforhold
+  (fx Snapchats høje klip), så der ikke kommer sorte kanter. Hvis klippene har forskellige formater,
+  beskæres kanterne som standard, så billedet fylder hele rammen ("Kanter: Fyld billedet"). Vælg
+  "Vis hele billedet", hvis du hellere vil have sorte kanter end at miste noget af billedet. Klip
+  uden lyd får stille lyd. Derefter samles de uden at blive kodet igen.
   Undervejs vises en fremdriftsbjælke med statusbeskeder. Du kan annullere, og når videoen er færdig,
   kan du se den og downloade den.
 - **Formater browseren ikke kan afspille** (fx HEVC/H.265-`.mov` i nogle browsere): Her læser FFmpeg

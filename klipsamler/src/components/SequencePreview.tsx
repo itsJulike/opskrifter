@@ -7,6 +7,8 @@ interface Props {
   /** Den færdige videos format, fx 720×1280 – bruges til at vise sorte kanter som i eksporten. */
   width: number;
   height: number;
+  /** Beskær til rammen som i eksporten (i stedet for sorte kanter). */
+  fill?: boolean;
   onClose: () => void;
   onEdit: (clipId: string) => void;
   /** Overskrift, fx "Sektion 3 · tirsdag den 3. august 2021". */
@@ -29,7 +31,7 @@ interface Item {
  * Ét <video>-element skifter kilde mellem klippene. Det er nødvendigt på iPhone, hvor
  * Safari kun lader et element, brugeren selv har startet, fortsætte med lyd.
  */
-export function SequencePreview({ clips, width, height, onClose, onEdit, title, onExport, exportDisabled }: Props) {
+export function SequencePreview({ clips, width, height, fill, onClose, onEdit, title, onExport, exportDisabled }: Props) {
   const items = useMemo<Item[]>(() => {
     let offset = 0;
     return clips.map((clip) => {
@@ -216,7 +218,7 @@ export function SequencePreview({ clips, width, height, onClose, onEdit, title, 
 
         <div className="preview-stage">
           <div
-            className={`preview-frame ${height >= width ? 'tall' : 'wide'}`}
+            className={`preview-frame ${height >= width ? 'tall' : 'wide'}${fill ? ' fill' : ''}`}
             style={{ aspectRatio: `${width} / ${height}` }}
           >
             <video

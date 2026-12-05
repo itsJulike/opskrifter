@@ -360,6 +360,7 @@ body.sheet-open { overflow: hidden; }
 .preview-frame video, .preview-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .preview-still { display: grid; place-items: center; cursor: pointer; }
 .preview-still img { width: 100%; height: 100%; object-fit: contain; opacity: .6; }
+.preview-frame.fill video, .preview-frame.fill .preview-still img { object-fit: cover; }
 .preview-still span { position: absolute; bottom: 12px; left: 12px; right: 12px; text-align: center; font-size: 12px; background: rgba(0,0,0,.7); padding: 4px 8px; border-radius: 6px; }
 .preview-label {
   position: absolute; top: 8px; left: 8px; max-width: calc(100% - 16px); background: rgba(0,0,0,.65);

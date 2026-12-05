@@ -41,6 +41,8 @@ export interface ExportSettings {
   /** Den korte side, fx 720 → 720×1280 i portræt. 'auto' = som klippene (højst 720). */
   shortSide: 'auto' | 480 | 720 | 1080;
   orientation: 'auto' | 'portrait' | 'landscape' | 'square';
+  /** 'fill' beskærer kanterne, så billedet fylder hele rammen; 'fit' viser hele billedet med sorte kanter. */
+  fit: 'fill' | 'fit';
   fps: 25 | 30 | 60;
   crf: number;
   preset: 'ultrafast' | 'superfast' | 'veryfast' | 'faster' | 'medium';

@@ -16,7 +16,7 @@ import { ExportPanel, type ExportResult } from './components/ExportPanel';
 let idCounter = 0;
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
-const DEFAULT_SETTINGS: ExportSettings = { shortSide: 'auto', orientation: 'auto', fps: 30, crf: 23, preset: 'veryfast' };
+const DEFAULT_SETTINGS: ExportSettings = { shortSide: 'auto', orientation: 'auto', fit: 'fill', fps: 30, crf: 23, preset: 'veryfast' };
 // Telefoner er langsommere: vælg en hurtigere x264-indstilling som udgangspunkt.
 const MOBILE_SETTINGS: ExportSettings = { ...DEFAULT_SETTINGS, preset: 'superfast' };
 
@@ -959,6 +959,7 @@ export default function App() {
           title={preview.label}
           width={previewSize.w}
           height={previewSize.h}
+          fill={settings.fit === 'fill'}
           onClose={() => setPreview(null)}
           exportDisabled={running || clips.some((c) => c.status === 'loading' && (!preview.ids || preview.ids.includes(c.id)))}
           onExport={() => {
