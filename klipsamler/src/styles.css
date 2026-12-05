@@ -407,6 +407,8 @@ body.sheet-open { overflow: hidden; }
   padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; color: var(--text);
 }
 .link-row .toggle { flex-shrink: 0; }
-.singles-hidden { margin: 14px 4px 0; font-size: 13px; }
+.singles-head { margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px; }
+.result-files { list-style: none; margin: 0 0 10px; padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
+.result-files li { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
 .singles-ask { position: sticky; top: 70px; z-index: 5; }
 @media (max-width: 760px) { .singles-ask { top: 58px; } }

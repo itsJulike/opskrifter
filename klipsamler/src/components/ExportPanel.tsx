@@ -9,6 +9,8 @@ export interface ExportResult {
   fileName: string;
   label: string;
   clipCount: number;
+  /** Sat når resultatet er flere separate videoer (blob er så en ZIP). */
+  files?: File[];
 }
 
 interface Props {
@@ -42,12 +44,14 @@ export function ExportPanel(p: Props) {
   const speedFactor = { ultrafast: 0.5, superfast: 0.65, veryfast: 0.8, faster: 1, medium: 1.6 }[p.settings.preset];
   // Telefoner koder typisk 3–4 gange langsommere end en computer.
   const estSeconds = ((totalDur * p.settings.fps * pixelsFactor * speedFactor) / 25) * (p.isMobile ? 3.5 : 1);
-  const shareFile = p.result ? new File([p.result.blob], p.result.fileName, { type: 'video/mp4' }) : null;
-  const canShare = !!shareFile && typeof navigator.canShare === 'function' && navigator.canShare({ files: [shareFile] });
+  const shareFiles = p.result
+    ? p.result.files ?? [new File([p.result.blob], p.result.fileName, { type: p.result.blob.type || 'video/mp4' })]
+    : null;
+  const canShare = !!shareFiles && typeof navigator.canShare === 'function' && navigator.canShare({ files: shareFiles });
   const share = async () => {
-    if (!shareFile) return;
+    if (!shareFiles) return;
     try {
-      await navigator.share({ files: [shareFile] });
+      await navigator.share({ files: shareFiles });
     } catch {
       /* brugeren lukkede del-menuen */
     }
@@ -174,7 +178,17 @@ export function ExportPanel(p: Props) {
 
       {p.result && (
         <div className="result">
-          <video src={p.result.url} controls playsInline />
+          {p.result.files ? (
+            <ul className="result-files">
+              {p.result.files.map((f) => (
+                <li key={f.name}>
+                  🎞 {f.name} <span className="muted">{formatBytes(f.size)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <video src={p.result.url} controls playsInline />
+          )}
           <div className="result-actions">
             {canShare && (
               <button className="primary big" onClick={() => void share()}>
@@ -186,7 +200,7 @@ export function ExportPanel(p: Props) {
               href={p.result.url}
               download={p.result.fileName}
             >
-              ⬇ Download ({formatBytes(p.result.size)})
+              ⬇ Download{p.result.files ? ' ZIP' : ''} ({formatBytes(p.result.size)})
             </a>
             <button className="link" onClick={p.onDismissResult}>
               Luk
@@ -194,7 +208,11 @@ export function ExportPanel(p: Props) {
           </div>
           <p className="muted small">
             {p.result.fileName} · {p.result.label} · {p.result.clipCount} klip
-            {canShare && p.isMobile && ' · Vælg "Gem video" i del-menuen for at lægge den i Fotos.'}
+            {canShare &&
+              p.isMobile &&
+              (p.result.files
+                ? ` · Vælg "Gem ${p.result.files.length} videoer" i del-menuen for at lægge dem i Fotos.`
+                : ' · Vælg "Gem video" i del-menuen for at lægge den i Fotos.')}
           </p>
         </div>
       )}

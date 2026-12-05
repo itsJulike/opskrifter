@@ -3,13 +3,13 @@ import type { DragEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { Clip, DatePreference, ExportProgress, ExportSettings, GroupMode } from './types';
 import { clipDate, fmtDay, fmtTime, formatDuration, formatGap, sameDay, trimmedDuration } from './lib/format';
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
-import { extractVideosFromZip, isZip } from './lib/zip';
+import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { ClipCard } from './components/ClipCard';
 import { SequencePreview } from './components/SequencePreview';
 import { keepScreenOn } from './lib/wakelock';
-import { arrangeByRecording, continuityScore, findLinks } from './lib/continuity';
+import { arrangeByRecording, continuityScore, findLinks, isSurelyAlone } from './lib/continuity';
 import { TrimEditor } from './components/TrimEditor';
 import { ExportPanel, type ExportResult } from './components/ExportPanel';
 
@@ -34,7 +34,11 @@ function useMediaQuery(query: string): boolean {
 type Row =
   | { kind: 'section'; key: string; index: number; label: string; clips: Clip[] }
   | { kind: 'gap'; key: string; ms: number }
-  | { kind: 'clip'; key: string; clip: Clip; position: number; single: boolean };
+  | { kind: 'singles'; key: string; clips: Clip[] }
+  | { kind: 'clip'; key: string; clip: Clip; position: number; single: Single };
+
+/** 'sure' = hænger med sikkerhed ikke sammen med andre; 'unsure' = kunne ikke afgøres sikkert. */
+type Single = 'sure' | 'unsure' | false;
 
 /** Kør async-opgaver med begrænset samtidighed (for ikke at åbne 100 video-dekodere på én gang). */
 async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
@@ -57,7 +61,7 @@ export default function App() {
   const [joins, setJoins] = useState<Set<string>>(() => new Set());
   const [breaks, setBreaks] = useState<Set<string>>(() => new Set());
   /** Hvad brugeren har valgt for enkeltklip (klip der ikke hænger sammen med andre). */
-  const [singlesMode, setSinglesMode] = useState<'ask' | 'ignored' | 'included'>('ask');
+  const [singlesMode, setSinglesMode] = useState<'ask' | 'separate' | 'included'>('ask');
   const [datePref, setDatePref] = useState<DatePreference>('auto');
   const [autoSort, setAutoSort] = useState(true);
   const [settings, setSettings] = useState<ExportSettings>(() =>
@@ -395,6 +399,18 @@ export default function App() {
     () => (groupMode === 'recording' ? sections.filter((s) => s.length === 1).map((s) => s[0]) : []),
     [sections, groupMode],
   );
+  // Kun klip, vi er HELT sikre på står alene, tilbydes som separate videoer. Har brugeren selv
+  // skilt klippet fra med "Fortsætter det forrige klip", regnes det også som sikkert.
+  const sureSingleIds = useMemo(() => {
+    const timeOf = (c: Clip) => clipDate(c, datePref).ms;
+    const manual = (id: string) => [...breaks].some((k) => k.split('|').includes(id));
+    return new Set(singles.filter((c) => manual(c.id) || isSurelyAlone(c, clips, timeOf)).map((c) => c.id));
+  }, [singles, clips, datePref, breaks]);
+  const sureSingles = useMemo(() => singles.filter((c) => sureSingleIds.has(c.id)), [singles, sureSingleIds]);
+  const singleKind = (c: Clip): Single => (sureSingleIds.has(c.id) ? 'sure' : 'unsure');
+  /** Klip, der eksporteres hver for sig og derfor ikke kommer med i den samlede video. */
+  const separated = singlesMode === 'separate' ? sureSingleIds : null;
+  const mainClips = useMemo(() => (separated ? clips.filter((c) => !separated.has(c.id)) : clips), [clips, separated]);
 
   const rows = useMemo(() => {
     const out: Row[] = [];
@@ -407,8 +423,8 @@ export default function App() {
       if (gap > thresholdMs || gap < 0) out.push({ kind: 'gap', key: `g${c.id}`, ms: gap });
     };
     sections.forEach((sec, si) => {
-      const single = groupMode === 'recording' && sec.length === 1;
-      if (single && singlesMode === 'ignored') return; // ignorerede enkeltklip skjules
+      const single: Single = groupMode === 'recording' && sec.length === 1 && singleKind(sec[0]);
+      if (separated?.has(sec[0].id)) return; // vises samlet nederst
       // Pausen mellem to sektioner vises før den nye sektions overskrift.
       pushGap(sec[0]);
       if (groupMode !== 'none' && !single) {
@@ -421,15 +437,20 @@ export default function App() {
         lastVisible = c;
       });
     });
+    if (separated && sureSingles.length) {
+      out.push({ kind: 'singles', key: 'singles', clips: sureSingles });
+      for (const c of sureSingles) out.push({ kind: 'clip', key: c.id, clip: c, position: ++position, single: 'sure' });
+    }
     return out;
-  }, [sections, groupMode, datePref, thresholdMs, singlesMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections, groupMode, datePref, thresholdMs, separated, sureSingles]);
 
   const setIncluded = (ids: Set<string>, included: boolean) =>
     setClips((cs) => cs.map((c) => (ids.has(c.id) && c.status !== 'error' ? { ...c, included } : c)));
 
   // ---------- Eksport ----------
   const runExport = async (subset: Clip[] | null, label: string) => {
-    const list = (subset ?? clips).filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
+    const list = (subset ?? mainClips).filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
     if (!list.length) return;
     abortRef.current = new AbortController();
     setRunning(true);
@@ -474,6 +495,71 @@ export default function App() {
       }
     } finally {
       document.removeEventListener('visibilitychange', onVisibility);
+      wake.release();
+      setRunning(false);
+      abortRef.current = null;
+    }
+  };
+
+  /** Eksporterer hvert klip som sin egen video. Utrimmede klip bruges som de er (hurtigt og uden kvalitetstab). */
+  const runSeparate = async (subset: Clip[]) => {
+    const list = subset.filter((c) => c.included && c.status !== 'error' && c.status !== 'loading');
+    if (!list.length) return;
+    abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
+    setRunning(true);
+    const wake = await keepScreenOn();
+    setExportError(null);
+    setLog([]);
+    if (result) URL.revokeObjectURL(result.url);
+    setResult(null);
+    try {
+      const files: File[] = [];
+      const used = new Set<string>();
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (signal.aborted) throw new CancelledError();
+        const trimmed = c.trimStart > 0.0005 || c.trimEnd != null;
+        const step = (r: number, message: string) =>
+          setProgress({ ratio: (i + r) / list.length, step: 'encoding', message: `Klip ${i + 1} af ${list.length}: ${message}` });
+        let blob: Blob = c.file;
+        let ext = c.name.match(/\.[a-z0-9]{2,4}$/i)?.[0].toLowerCase() ?? '.mp4';
+        if (trimmed) {
+          blob = await exportVideo({
+            clips: [c],
+            settings,
+            signal,
+            onProgress: (p) => step(p.ratio, p.message),
+          });
+          ext = '.mp4';
+        } else step(1, 'bruges som det er');
+        const ms = clipDate(c, datePref).ms;
+        const d = new Date(ms);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const base = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+        let name = base + ext;
+        for (let n = 2; used.has(name); n++) name = `${base}-${n}${ext}`;
+        used.add(name);
+        files.push(new File([blob], name, { type: blob.type || 'video/mp4', lastModified: ms }));
+      }
+      setProgress({ ratio: 0.99, step: 'joining', message: 'Pakker filerne…' });
+      const out =
+        files.length === 1 ? files[0] : await createZip(files.map((f) => ({ name: f.name, blob: f, mtime: f.lastModified })));
+      const stamp = new Date(clipDate(list[0], datePref).ms).toISOString().slice(0, 10);
+      setProgress({ ratio: 1, step: 'done', message: 'Færdig' });
+      setResult({
+        blob: out,
+        url: URL.createObjectURL(out),
+        size: out.size,
+        fileName: files.length === 1 ? files[0].name : `enkeltklip-${stamp}.zip`,
+        label: 'Enkeltklip hver for sig',
+        clipCount: files.length,
+        files: files.length > 1 ? files : undefined,
+      });
+    } catch (err) {
+      setProgress(null);
+      if (!(err instanceof CancelledError)) setExportError(err instanceof Error ? err.message : String(err));
+    } finally {
       wake.release();
       setRunning(false);
       abortRef.current = null;
@@ -543,10 +629,10 @@ export default function App() {
 
   const previewClips = useMemo(() => {
     const ids = preview?.ids ? new Set(preview.ids) : null;
-    return clips.filter(
+    return (ids ? clips : mainClips).filter(
       (c) => c.included && c.status !== 'error' && c.status !== 'loading' && (!ids || ids.has(c.id)),
     );
-  }, [clips, preview]);
+  }, [clips, mainClips, preview]);
   const previewSize = targetSize(previewClips, settings);
 
   const selectedIndex = clips.findIndex((c) => c.id === selectedId);
@@ -692,30 +778,22 @@ export default function App() {
       )}
       {groupMode === 'recording' &&
         singlesMode === 'ask' &&
-        singles.length > 0 &&
+        sureSingles.length > 0 &&
         !clips.some((c) => c.status === 'loading') && (
           <div className="notice info banner singles-ask" role="alertdialog" aria-label="Enkeltklip">
             <span>
-              <strong>{singles.length} enkeltklip</strong> hænger ikke sammen med andre klip. Skal de med i eksporten?
+              <strong>
+                {sureSingles.length} {sureSingles.length === 1 ? 'klip hænger' : 'klip hænger'}
+              </strong>{' '}
+              med sikkerhed ikke sammen med andre klip. Vil du samle {sureSingles.length === 1 ? 'det' : 'dem'} i en
+              eksport for sig, hvor hvert klip bliver sin egen video?
             </span>
             <span className="banner-actions">
-              <button
-                className="small-btn primary"
-                onClick={() => {
-                  setIncluded(new Set(singles.map((c) => c.id)), false);
-                  setSinglesMode('ignored');
-                }}
-              >
-                Ignorér dem
+              <button className="small-btn primary" onClick={() => setSinglesMode('separate')}>
+                Ja, hver for sig
               </button>
-              <button
-                className="small-btn"
-                onClick={() => {
-                  setIncluded(new Set(singles.map((c) => c.id)), true);
-                  setSinglesMode('included');
-                }}
-              >
-                Tag dem med
+              <button className="small-btn" onClick={() => setSinglesMode('included')}>
+                Nej, med i den samlede video
               </button>
             </span>
           </div>
@@ -774,7 +852,8 @@ export default function App() {
                 <strong>{clips.length}</strong> klip · <strong>{includedCount}</strong> med ·{' '}
                 {formatDuration(clips.filter((c) => c.included).reduce((a, c) => a + trimmedDuration(c), 0))}
                 {groupMode === 'recording'
-                  ? ` · ${sections.length - singles.length} optagelser · ${singles.length} enkeltklip`
+                  ? ` · ${sections.length - singles.length} optagelser · ${singles.length} enkeltklip` +
+                    (singles.length > sureSingles.length ? ` (${singles.length - sureSingles.length} usikre)` : '')
                   : groupMode !== 'none' && ` · ${sections.length} ${sections.length === 1 ? 'sektion' : 'sektioner'}`}
               </span>
               <span className="muted small">Træk i kortene eller brug ▲▼ for at ændre rækkefølgen</span>
@@ -825,6 +904,40 @@ export default function App() {
                           title="Eksportér kun klippene i denne sektion"
                         >
                           Eksportér
+                        </button>
+                      </div>
+                    </li>
+                  );
+                }
+                if (row.kind === 'singles') {
+                  const inc = row.clips.filter((c) => c.included && c.status !== 'error');
+                  const ids = new Set(row.clips.map((c) => c.id));
+                  return (
+                    <li key={row.key} className="section-head singles-head">
+                      <div>
+                        <strong>Enkeltklip · hver for sig</strong>
+                        <div className="muted small">
+                          {inc.length}/{row.clips.length} klip med · bliver separate videoer i én download, ikke en del af
+                          den samlede video
+                        </div>
+                      </div>
+                      <div className="section-actions">
+                        <button
+                          className="small-btn primary"
+                          disabled={running || !inc.length}
+                          onClick={() => void runSeparate(row.clips)}
+                          title="Hvert klip bliver sin egen videofil"
+                        >
+                          Eksportér {inc.length} hver for sig
+                        </button>
+                        <button className="link" onClick={() => setIncluded(ids, true)}>
+                          Medtag alle
+                        </button>
+                        <button className="link" onClick={() => setIncluded(ids, false)}>
+                          Fravælg alle
+                        </button>
+                        <button className="link" onClick={() => setSinglesMode('included')}>
+                          Flyt til den samlede video
                         </button>
                       </div>
                     </li>
@@ -886,20 +999,6 @@ export default function App() {
                 );
               })}
             </ul>
-            {groupMode === 'recording' && singlesMode === 'ignored' && singles.length > 0 && (
-              <p className="singles-hidden muted">
-                {singles.length} enkeltklip er ignoreret og kommer ikke med i eksporten.{' '}
-                <button
-                  className="link"
-                  onClick={() => {
-                    setIncluded(new Set(singles.map((c) => c.id)), true);
-                    setSinglesMode('included');
-                  }}
-                >
-                  Vis og tag dem med
-                </button>
-              </p>
-            )}
             <button className="add-more" onClick={() => fileInput.current?.click()}>
               + Tilføj flere klip eller ZIP-filer (eller træk dem herind)
             </button>
@@ -931,7 +1030,7 @@ export default function App() {
               </div>
             )}
             <ExportPanel
-              clips={clips}
+              clips={mainClips}
               isMobile={isTouch}
               settings={settings}
               onSettings={setSettings}

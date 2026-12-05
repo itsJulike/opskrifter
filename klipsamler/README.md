@@ -30,9 +30,13 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 - **Sammenhængende optagelser (standard):** Snapchat deler lange optagelser op i flere snaps.
   Appen finder de dele, der hører sammen, ved at sammenligne det sidste billede i ét klip med det
   første billede i det næste, i forhold til hvor meget billedet i forvejen bevæger sig. Delene
-  samles som "Optagelse 1, 2, …" i rigtig rækkefølge, også når de har samme tidsstempel. Klip,
-  der ikke hænger sammen med andre, kaldes enkeltklip. Appen spørger, om de skal ignoreres eller
-  med i eksporten. Hvis appen har taget fejl, kan du rette det i trim-vinduet med kontakten
+  samles som "Optagelse 1, 2, …" i rigtig rækkefølge, også når de har samme tidsstempel.
+  Klip, der med sikkerhed ikke hænger sammen med andre (enkeltklip), kan eksporteres hver for sig:
+  appen spørger, og siger du ja, samles de nederst og bliver til separate videoer i én ZIP (på
+  iPhone deles de direkte til Fotos). Utrimmede klip bruges uændret, så det går hurtigt og uden
+  kvalitetstab. Et klip regnes kun som sikkert alene, hvis hvert andet klip inden for et minut
+  har en klart dårlig overgang i begge retninger. Ellers markeres det "måske enkeltklip" og bliver
+  i den samlede video. Hvis appen har taget fejl, kan du rette det i trim-vinduet med kontakten
   "Fortsætter det forrige klip".
 - **Tidsgab:** Der vises en tydelig "⏱ 2 t 14 min pause"-markering mellem to klip, når der er længere
   imellem dem end tærsklen. Tærsklen kan justeres (forvalg: 5 min, 15 min og 1 time).

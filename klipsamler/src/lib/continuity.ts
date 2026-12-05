@@ -154,3 +154,25 @@ export function arrangeByRecording(clips: Clip[], links: Map<string, string>, ti
   const seen = new Set(out.map((c) => c.id));
   return [...out, ...clips.filter((c) => !seen.has(c.id))];
 }
+
+/** Grænser for "helt sikkert ikke en del af en anden optagelse". */
+export const SURE_RATIO = 1.5;
+export const SURE_WINDOW_MS = 60_000;
+
+/**
+ * Er klippet med sikkerhed alene? Kun hvis det er analyseret, og hvert andet klip inden for
+ * et minut også er analyseret og har en klart dårlig overgang i begge retninger (langt over
+ * grænsen på 0,95). Ved det mindste tvivlstilfælde er svaret nej.
+ */
+export function isSurelyAlone(clip: Clip, clips: Clip[], timeOf: (c: Clip) => number): boolean {
+  if (!clip.sig) return false;
+  const t = timeOf(clip);
+  for (const o of clips) {
+    if (o === clip || Math.abs(timeOf(o) - t) > SURE_WINDOW_MS) continue;
+    if (o.status === 'loading' || !o.sig) return false;
+    const a = continuityScore(clip, o);
+    const b = continuityScore(o, clip);
+    if (a == null || b == null || a < SURE_RATIO || b < SURE_RATIO) return false;
+  }
+  return true;
+}

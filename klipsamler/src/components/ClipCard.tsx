@@ -20,7 +20,7 @@ interface Props {
   onDragEnd: () => void;
   draggable: boolean;
   /** Hænger ikke sammen med andre klip (i "Sammenhængende optagelser"). */
-  single: boolean;
+  single: 'sure' | 'unsure' | false;
   dragging: boolean;
   onHandlePointerDown: (e: PointerEvent) => void;
 }
@@ -94,9 +94,17 @@ export function ClipCard(p: Props) {
         </div>
         <div className="clip-meta muted">
           {clip.width && clip.height ? `${clip.width}×${clip.height}` : '…'} · {formatBytes(clip.size)}
-          {p.single && (
-            <span className="badge warn" title="Hænger ikke sammen med andre klip">
+          {p.single === 'sure' && (
+            <span className="badge warn" title="Hænger med sikkerhed ikke sammen med andre klip">
               enkeltklip
+            </span>
+          )}
+          {p.single === 'unsure' && (
+            <span
+              className="badge"
+              title="Ser ikke ud til at hænge sammen med andre klip, men det kunne ikke afgøres sikkert. Det bliver i den samlede video. Tjek det med ▶ Se, og ret evt. med 'Fortsætter det forrige klip'."
+            >
+              måske enkeltklip
             </span>
           )}
           {clip.seenBefore && (
