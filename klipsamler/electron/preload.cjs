@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const listeners = new Map();
 ipcRenderer.on('export-progress', (_e, jobId, p) => listeners.get(jobId)?.(p));
+let updateListener = null;
+ipcRenderer.on('update-state', (_e, s) => updateListener?.(s));
 
 contextBridge.exposeInMainWorld('klipNative', {
   platform: process.platform,
@@ -32,4 +34,11 @@ contextBridge.exposeInMainWorld('klipNative', {
     return ipcRenderer.invoke('export-start', jobId, job).finally(() => listeners.delete(jobId));
   },
   cancel: (jobId) => ipcRenderer.invoke('export-cancel', jobId),
+  /** Opdateringer: nuværende tilstand, og besked når den ændrer sig. */
+  updateState: () => ipcRenderer.invoke('update-state'),
+  onUpdate: (fn) => {
+    updateListener = fn;
+  },
+  installUpdate: () => ipcRenderer.invoke('update-install'),
+  openUpdatePage: () => ipcRenderer.invoke('update-open-page'),
 });

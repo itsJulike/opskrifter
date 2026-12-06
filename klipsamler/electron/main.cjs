@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const engine = require('./engine.cjs');
+const { setupUpdates } = require('./updater.cjs');
 
 const jobs = new Map();
 const tempFiles = new Map();
@@ -116,6 +117,7 @@ app.whenReady().then(() => {
   ipcMain.handle('export-cancel', (_e, jobId) => jobs.get(jobId)?.abort());
 
   createWindow();
+  setupUpdates(() => win);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

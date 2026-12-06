@@ -10,7 +10,7 @@ import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { fingerprint, forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { keepScreenOn } from './lib/wakelock';
-import { native, nativeExport, pathOf } from './lib/native';
+import { native, nativeExport, pathOf, type UpdateState } from './lib/native';
 import { arrangeByRecording, continuityScore, findLinks, isMemory, isSurelyAlone } from './lib/continuity';
 import { Player, type PlayerApi } from './components/Player';
 import { Inspector } from './components/Inspector';
@@ -157,6 +157,14 @@ export default function App() {
   const [importNotes, setImportNotes] = useState<string[]>([]);
   const [zipStatus, setZipStatus] = useState<string | null>(null);
   const [seenNotice, setSeenNotice] = useState(0);
+  // Pc-appen: ny udgave hentet eller fundet.
+  const [update, setUpdate] = useState<UpdateState | null>(null);
+  const [updateHidden, setUpdateHidden] = useState(false);
+  useEffect(() => {
+    if (!native) return;
+    void native.updateState().then(setUpdate);
+    native.onUpdate(setUpdate);
+  }, []);
   /** Eksportér kun disse klip (én optagelse) i stedet for hele samlingen. */
   const [exportScope, setExportScope] = useState<{ ids: string[]; label: string; title?: string } | null>(null);
 
@@ -1020,6 +1028,33 @@ export default function App() {
           </span>
         </div>
       )}
+      {update && !updateHidden && (update.status === 'ready' || update.status === 'available-portable') && (
+        <div className="notice info update-notice">
+          {update.status === 'ready' ? (
+            <span>
+              <strong>Ny udgave {update.version}</strong> er hentet. Den installeres, når du lukker Klipsamler.
+            </span>
+          ) : (
+            <span>
+              <strong>Ny udgave {update.version}</strong> er klar. Den bærbare udgave opdaterer ikke sig selv.
+            </span>
+          )}
+          <span className="btn-row">
+            {update.status === 'ready' ? (
+              <button className="btn primary small" onClick={() => void native?.installUpdate()} disabled={running}>
+                Genstart nu
+              </button>
+            ) : (
+              <button className="btn primary small" onClick={() => void native?.openUpdatePage()}>
+                Hent den
+              </button>
+            )}
+            <button className="text-btn" onClick={() => setUpdateHidden(true)}>
+              Senere
+            </button>
+          </span>
+        </div>
+      )}
       {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
         <div className="notice info">
           <span>
@@ -1120,6 +1155,13 @@ export default function App() {
                   <button className="text-btn danger" onClick={() => { setMenuOpen(false); clearAll(); }} disabled={running}>
                     Ryd alle klip
                   </button>
+                )}
+                {update && (
+                  <p className="muted small">
+                    Klipsamler {update.current}
+                    {update.status === 'downloading' && ` · henter ${update.version ?? 'ny udgave'}${update.percent != null ? ` (${update.percent} %)` : ''}`}
+                    {update.status === 'ready' && ` · ${update.version} installeres ved lukning`}
+                  </p>
                 )}
               </div>
             )}

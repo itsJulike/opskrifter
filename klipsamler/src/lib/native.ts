@@ -16,6 +16,14 @@ export interface NativeResult {
   counts: { copied: number; joined: number; encoded: number };
 }
 
+export interface UpdateState {
+  /** idle: intet nyt · downloading: henter · ready: installeres ved lukning · available-portable: hent selv */
+  status: 'idle' | 'downloading' | 'ready' | 'available-portable';
+  current: string;
+  version?: string;
+  percent?: number;
+}
+
 interface KlipNative {
   platform: string;
   pathFor(file: File): string;
@@ -26,6 +34,10 @@ interface KlipNative {
   openFolder(dir: string): Promise<string>;
   exportGroups(jobId: string, job: NativeJob, onProgress: (p: { ratio: number; message: string }) => void): Promise<NativeResult>;
   cancel(jobId: string): Promise<void>;
+  updateState(): Promise<UpdateState>;
+  onUpdate(fn: (s: UpdateState) => void): void;
+  installUpdate(): Promise<void>;
+  openUpdatePage(): Promise<void>;
 }
 
 export const native: KlipNative | undefined = (window as unknown as { klipNative?: KlipNative }).klipNative;

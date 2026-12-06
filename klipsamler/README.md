@@ -161,14 +161,19 @@ Pc-appen er den samme brugerflade pakket med Electron, men eksporten kører med 
 **Hent den:** under udgivelsen
 [klipsamler-desktop](https://github.com/itsJulike/opskrifter/releases/tag/klipsamler-desktop). Der er to filer:
 
-- `Klipsamler-Setup-….exe` installerer appen med genvej i Start-menuen (anbefalet).
-- `Klipsamler-…-portable.exe` kører direkte uden installation.
+- `Klipsamler-Setup.exe` installerer appen med genvej i Start-menuen (anbefalet). **Den opdaterer sig
+  selv:** ved opstart (og hver 6. time) tjekker den udgivelsen. En ny udgave hentes i baggrunden og
+  installeres, når du lukker appen. En linje øverst tilbyder "Genstart nu". Versionen står i "…"-menuen.
+- `Klipsamler-portable.exe` kører direkte uden installation. Den opdaterer ikke sig selv, men viser en
+  besked med et link, når der er en ny udgave.
 
 Appen er ikke kodesigneret. Første gang viser Windows derfor måske "Windows beskyttede din pc". Klik
 på **Flere oplysninger** og derefter **Kør alligevel**.
 
 **Bygning:** Workflowet `.github/workflows/klipsamler-desktop.yml` (i repoets rod) bygger appen på
-Windows ved hvert push, der ændrer `klipsamler/`. Det lægger filerne på udgivelsen. Lokalt:
+Windows ved hvert push, der ændrer `klipsamler/`. Det lægger filerne på udgivelsen. Hver bygning får
+versionsnummeret `1.0.<kørselsnummer>`. `latest.yml` på udgivelsen fortæller de installerede apps, hvilken
+version der er den nyeste (`electron/updater.cjs`, electron-updater med en generic-kilde). Lokalt:
 
 ```bash
 npm run desktop          # byg webdelen og start pc-appen

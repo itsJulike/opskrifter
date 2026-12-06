@@ -34,6 +34,11 @@ jobs:
 
       - run: npm test
 
+      # Hver bygning får sit eget versionsnummer (1.0.<kørselsnummer>), så den installerede app kan se, at der er en ny.
+      - name: Sæt versionsnummer
+        shell: bash
+        run: npm version "1.0.${{ github.run_number }}" --no-git-tag-version --allow-same-version
+
       - name: Byg installationsfil og bærbar udgave
         run: npm run dist:win
         env:
@@ -45,11 +50,17 @@ jobs:
           test -f release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe
           release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe -hide_banner -version | head -1
           ls -la release/*.exe
+          # Opdateringsfilen skal pege på installationsfilen med det nye versionsnummer.
+          cat release/latest.yml
+          grep -q "version: 1.0.${{ github.run_number }}" release/latest.yml
+          grep -q "Klipsamler-Setup.exe" release/latest.yml
 
       - uses: actions/upload-artifact@v4
         with:
           name: Klipsamler-Windows
-          path: klipsamler/release/*.exe
+          path: |
+            klipsamler/release/*.exe
+            klipsamler/release/latest.yml
           if-no-files-found: error
 
       - name: Læg på udgivelsen
@@ -59,11 +70,16 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Klipsamler til Windows
           body: |
-            **Klipsamler-Setup-….exe** installerer appen (anbefalet). **…-portable.exe** kører uden installation.
+            **Klipsamler-Setup.exe** installerer appen (anbefalet). Den opdaterer sig selv: en ny udgave hentes i baggrunden og installeres, når du lukker appen.
+            **Klipsamler-portable.exe** kører uden installation, men opdaterer ikke sig selv (den giver besked, når der er en ny).
 
             Windows viser måske "Windows beskyttede din pc", fordi appen ikke er signeret. Klik på **Flere oplysninger** og derefter **Kør alligevel**.
 
-            Bygget fra ${{ github.sha }}.
-          files: klipsamler/release/*.exe
+            Version 1.0.${{ github.run_number }}, bygget fra ${{ github.sha }}.
+          # latest.yml til sidst, så den først peger på den nye installationsfil, når filen er lagt op.
+          files: |
+            klipsamler/release/Klipsamler-Setup.exe
+            klipsamler/release/Klipsamler-portable.exe
+            klipsamler/release/latest.yml
           overwrite_files: true
           make_latest: true

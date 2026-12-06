@@ -40,7 +40,7 @@ async function test(name, fn) {
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     await page.waitForSelector('input[type=file]', { state: 'attached' });
-    await fn(page, out);
+    await fn(page, out, app);
     assert.deepEqual(errors, []);
     console.log(`✓ ${name}`);
   } catch (e) {
@@ -120,6 +120,25 @@ await test('filer uden sti på disken skrives til en midlertidig fil', async (pa
   assert.match(p, /zip-klip\.mp4$/);
   const { statSync } = await import('node:fs');
   assert.equal(statSync(p).size, 70 * 1024 * 1024);
+});
+
+await test('en hentet opdatering vises med "Genstart nu", og versionen står i menuen', async (page, out, app) => {
+  assert.equal(await page.locator('.update-notice').count(), 0, 'ingen besked uden ny udgave');
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send('update-state', { status: 'ready', current: '1.0.5', version: '1.0.6' }),
+  );
+  await page.locator('.update-notice').waitFor();
+  assert.match(await page.locator('.update-notice').innerText(), /Ny udgave 1\.0\.6.*lukker Klipsamler/s);
+  assert.ok(await page.getByRole('button', { name: 'Genstart nu' }).isVisible());
+  await page.getByRole('button', { name: 'Indstillinger' }).click();
+  assert.ok(await page.locator('.menu').getByText('Klipsamler 1.0.5 · 1.0.6 installeres ved lukning').isVisible());
+  await page.getByRole('button', { name: 'Indstillinger' }).click();
+  await page.getByRole('button', { name: 'Senere' }).click();
+  assert.equal(await page.locator('.update-notice').count(), 0);
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send('update-state', { status: 'available-portable', current: '1.0.5', version: '1.0.7' }),
+  );
+  assert.equal(await page.locator('.update-notice').count(), 0, '"Senere" gælder resten af sessionen');
 });
 
 console.log(failures ? `\n${failures} fejl` : '\nAlle pc-app-tests bestået');
