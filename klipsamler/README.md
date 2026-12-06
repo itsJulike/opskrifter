@@ -42,6 +42,9 @@ direkte i en mappe. Webappen er stadig god til et par klip på telefonen.
   Appen finder de dele, der hører sammen, ved at sammenligne det sidste billede i ét klip med det
   første billede i det næste, i forhold til hvor meget billedet i forvejen bevæger sig. Delene
   samles som "Optagelse 1, 2, …" i rigtig rækkefølge, også når de har samme tidsstempel.
+  Derudover gælder en tidsregel: Klip med højst 15 sekunder mellem tidsstemplerne regnes som samme
+  optagelse, også når billederne ikke afgør det. Det gælder ikke minder og ulæselige klip. Er det
+  forkert, så slå "Fortsætter forrige klip" fra.
   Klip, der med sikkerhed ikke hænger sammen med andre (enkeltklip), kan eksporteres hver for sig:
   appen spørger, og siger du ja, samles de nederst og bliver til separate videoer i én ZIP (på
   iPhone deles de direkte til Fotos). Utrimmede klip bruges uændret, så det går hurtigt og uden

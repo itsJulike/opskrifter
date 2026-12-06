@@ -90,6 +90,12 @@ export const MEMORY_MIN_SEC = 10.5;
 export const isMemory = (c: Clip) => (c.duration ?? 0) > MEMORY_MIN_SEC;
 /** Dele af samme optagelse har næsten samme tidsstempel (typisk 0–1 sek imellem). */
 export const WINDOW_MS = 10_000;
+/**
+ * Tidsreglen: klip med højst 15 sek mellem tidsstemplerne regnes som samme optagelse, også
+ * når billederne ikke afgør det (fx et kamera i hurtig bevægelse, eller et klip uden forhåndsvisning).
+ * Kan altid skilles ad med "Fortsætter det forrige klip".
+ */
+export const TIME_LINK_MS = 15_000;
 
 /**
  * Finder hvilke klip der fortsætter hvilke. Returnerer id → id for næste del.
@@ -135,6 +141,30 @@ export function findLinks(clips: Clip[], timeOf: (c: Clip) => number): Map<strin
       next.set(a.id, b.id);
       prev.set(b.id, a.id);
     }
+  }
+
+  // Tidsreglen: klip tæt på hinanden i tid kobles, i tidsorden, når billederne ikke allerede har gjort det.
+  // Hele kæder sættes efter hinanden (slutningen af den ene til starten af den næste), så delene bevarer rækkefølgen.
+  const headOf = (id: string) => {
+    let cur = id;
+    for (let p = prev.get(cur); p; p = prev.get(cur)) cur = p;
+    return cur;
+  };
+  const tailOf = (id: string) => {
+    let cur = id;
+    for (let n = next.get(cur); n; n = next.get(cur)) cur = n;
+    return cur;
+  };
+  const timed = clips.filter((c) => !isMemory(c) && c.status !== 'error').sort((a, b) => timeOf(a) - timeOf(b));
+  for (let i = 1; i < timed.length; i++) {
+    const a = timed[i - 1];
+    const b = timed[i];
+    if (timeOf(b) - timeOf(a) > TIME_LINK_MS) continue;
+    const headB = headOf(b.id);
+    if (headOf(a.id) === headB) continue;
+    const tail = tailOf(a.id);
+    next.set(tail, headB);
+    prev.set(headB, tail);
   }
   return next;
 }

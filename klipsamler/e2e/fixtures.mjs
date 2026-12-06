@@ -25,5 +25,8 @@ export function makeFixtures(dir) {
   if (!existsSync(memory)) {
     ff(['-f', 'lavfi', '-i', 'smptebars=size=480x854:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=13', '-t', '12', ...enc, '-metadata', 'creation_time=2025-06-01T13:00:00.000000Z', memory]);
   }
-  return { parts: [p2, p1], alone, memory };
+  // Endnu et enligt klip, 10 min senere (til en ny import).
+  const alone2 = join(dir, 'alene-2.mp4');
+  if (!existsSync(alone2)) ff(['-i', alone, '-c', 'copy', '-metadata', 'creation_time=2025-06-01T12:20:00.000000Z', alone2]);
+  return { parts: [p2, p1], alone, alone2, memory };
 }

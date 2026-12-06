@@ -9,7 +9,7 @@ import { makeFixtures } from './fixtures.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const dir = mkdtempSync(join(tmpdir(), 'klip-reg-'));
-const { parts, alone, memory } = makeFixtures(join(dir, 'fx'));
+const { parts, alone, alone2, memory } = makeFixtures(join(dir, 'fx'));
 // Snapchat-agtige navne + en syntetisk chat_history.json.
 const snap = {
   p1: join(dir, '2025-06-01_b~DELEN0001.mp4'),
@@ -114,7 +114,8 @@ await test('Valget "hver for sig" bevares ved en ny import', async (page) => {
   await load(page, parts.concat(alone));
   await page.getByRole('button', { name: 'Ja, hver for sig' }).click();
   assert.equal(await page.locator('.single').count(), 1);
-  await load(page, [snap.alone], 4);
+  // (en kopi med samme tidsstempel ville høre til samme optagelse efter 15-sekunders-reglen)
+  await load(page, [alone2], 4);
   assert.equal(await page.locator('.side-ask').count(), 0, 'spørger ikke igen');
   assert.ok((await page.locator('.single').count()) >= 1, 'stadig hver for sig');
 }, { one: true });

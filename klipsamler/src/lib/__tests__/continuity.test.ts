@@ -25,10 +25,38 @@ describe('findLinks + arrangeByRecording', () => {
     expect(arrangeByRecording([c, b, a], links, timeOf).map((x) => x.id)).toEqual(['a', 'b', 'c']);
   });
 
-  it('linker ikke klip der ligger mere end 10 sek fra hinanden', () => {
+  it('linker ikke klip der ligger mere end 15 sek fra hinanden', () => {
     const a = clip({ id: 'a', t: 0, sig: sig(10, 100) });
-    const b = clip({ id: 'b', t: 11_000, sig: sig(100, 150) });
+    const b = clip({ id: 'b', t: 16_000, sig: sig(100, 150) });
     expect(findLinks([a, b], timeOf).size).toBe(0);
+  });
+
+  it('kobler klip med højst 15 sek imellem, også når billederne ikke passer', () => {
+    const a = clip({ id: 'a', t: 0, sig: sig(10, 10) });
+    const b = clip({ id: 'b', t: 14_000, sig: sig(200, 200) });
+    const c = clip({ id: 'c', t: 20_000 }); // uden signatur (fx ingen forhåndsvisning)
+    const d = clip({ id: 'd', t: 40_000, sig: sig(10, 10) }); // 20 sek senere: ny optagelse
+    const links = findLinks([d, c, b, a], timeOf);
+    expect([...links]).toEqual(expect.arrayContaining([['a', 'b'], ['b', 'c']]));
+    expect(links.has('c')).toBe(false);
+    expect(links.size).toBe(2);
+  });
+
+  it('tidsreglen bevarer billedkoblingens rækkefølge og sætter hele kæden efter', () => {
+    // a→b er koblet på billederne; c kommer 12 sek efter og hænges på enden af kæden.
+    const a = clip({ id: 'a', t: 0, sig: sig(10, 100) });
+    const b = clip({ id: 'b', t: 0, sig: sig(100, 150) });
+    const c = clip({ id: 'c', t: 12_000, sig: sig(250, 250) });
+    const links = findLinks([c, b, a], timeOf);
+    expect(arrangeByRecording([c, b, a], links, timeOf).map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    expect(links.size).toBe(2);
+  });
+
+  it('tidsreglen kobler hverken minder eller ulæselige klip', () => {
+    const a = clip({ id: 'a', t: 0, sig: sig(10, 10) });
+    const m = clip({ id: 'm', t: 5_000, duration: 30 });
+    const e = clip({ id: 'e', t: 8_000, status: 'error' });
+    expect(findLinks([a, m, e], timeOf).size).toBe(0);
   });
 
   it('laver aldrig ringe', () => {
