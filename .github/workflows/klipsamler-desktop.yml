@@ -63,6 +63,15 @@ jobs:
             klipsamler/release/latest.yml
           if-no-files-found: error
 
+      - name: Fjern gamle filer fra udgivelsen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/${{ github.repository }}/releases/tags/klipsamler-desktop" \
+            --jq '.assets[] | select(.name != "Klipsamler-Setup.exe" and .name != "Klipsamler-portable.exe" and .name != "latest.yml") | .id' 2>/dev/null || true)
+          for id in $ids; do gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$id"; done
+
       - name: Læg på udgivelsen
         uses: softprops/action-gh-release@v2
         with:
@@ -76,10 +85,16 @@ jobs:
             Windows viser måske "Windows beskyttede din pc", fordi appen ikke er signeret. Klik på **Flere oplysninger** og derefter **Kør alligevel**.
 
             Version 1.0.${{ github.run_number }}, bygget fra ${{ github.sha }}.
-          # latest.yml til sidst, så den først peger på den nye installationsfil, når filen er lagt op.
           files: |
             klipsamler/release/Klipsamler-Setup.exe
             klipsamler/release/Klipsamler-portable.exe
-            klipsamler/release/latest.yml
           overwrite_files: true
           make_latest: true
+
+      # latest.yml i et trin for sig, så de installerede apps først ser den nye version, når filerne er lagt op.
+      - name: Fortæl de installerede apps om den nye version
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: klipsamler-desktop
+          files: klipsamler/release/latest.yml
+          overwrite_files: true
