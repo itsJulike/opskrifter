@@ -558,3 +558,7 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .export-left, .export-right { flex-basis: 100%; }
   .how { grid-template-columns: 1fr; }
 }
+
+/* Pc-appen */
+.folder-path { word-break: break-all; margin-top: 2px; }
+.desktop-tip { max-width: 640px; }

@@ -10,6 +10,7 @@ import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { fingerprint, forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { keepScreenOn } from './lib/wakelock';
+import { native, nativeExport, pathOf } from './lib/native';
 import { arrangeByRecording, continuityScore, findLinks, isMemory, isSurelyAlone } from './lib/continuity';
 import { Player, type PlayerApi } from './components/Player';
 import { Inspector } from './components/Inspector';
@@ -383,7 +384,7 @@ export default function App() {
           updateClip(clip.id, { ...info, status: 'ready' });
         } catch {
           try {
-            const info = await probeWithFFmpeg(clip.file);
+            const info = native ? await native.probe(await pathOf(clip.file)) : await probeWithFFmpeg(clip.file);
             const patch: Partial<Clip> = {
               duration: info.duration,
               width: info.width,
@@ -731,7 +732,7 @@ export default function App() {
   );
   const exportDescription = (() => {
     const n = exportMain.length;
-    const out = perRecording ? `${exportGroups.length} videoer i én ZIP` : 'én MP4';
+    const out = perRecording ? `${exportGroups.length} videoer i ${native ? 'en mappe' : 'én ZIP'}` : 'én MP4';
     if (exportScope) return `${n} klip · ${out}`;
     const rec = (perRecording ? exportGroups : entries.map((e) => ({ clips: e.clips.filter((c) => includable(c) && inConv(c)) })))
       .filter((g) => g.clips.length > 1).length;
@@ -740,6 +741,18 @@ export default function App() {
     const parts = [rec && `${rec} ${rec === 1 ? 'optagelse' : 'optagelser'}`, loose && `${loose} enkeltklip`].filter(Boolean).join(' + ');
     return `${parts ? parts + ' · ' : ''}${n} klip · ${out}`;
   })();
+  // Kun det, der skal genkodes, tager tid: utrimmede enkeltklip kopieres, og i pc-appen sættes
+  // utrimmede optagelser sammen uden genkodning, når opløsning og retning står til "som klippene".
+  const copyAllowed = settings.shortSide === 'auto' && settings.orientation === 'auto';
+  const untrimmed = (list: Clip[]) => list.every((c) => c.trimStart <= 0.0005 && c.trimEnd == null);
+  const plannedGroups = [
+    ...(perRecording ? exportGroups.map((g) => g.clips) : exportMain.length ? [exportMain] : []),
+    ...exportSingles.map((c) => [c]),
+  ];
+  const fastGroup = (list: Clip[]) =>
+    untrimmed(list) && (list.length === 1 || (!!native && copyAllowed && (perRecording || !!exportScope)));
+  const encodeDur = plannedGroups.filter((g) => !fastGroup(g)).reduce((a, g) => a + g.reduce((b, c) => b + trimmedDuration(c), 0), 0);
+  const fastCount = plannedGroups.filter(fastGroup).length;
   const mainLabel = exportScope?.label ?? (activeConversation ? `Samtale: ${activeConversation}` : 'Samlet video');
 
   // Resultater, der ikke længere passer til det valgte, fjernes (fx efter man har rettet et klip).
@@ -793,7 +806,7 @@ export default function App() {
 
   const clearResults = useCallback(() => {
     setResults((rs) => {
-      rs.forEach((r) => URL.revokeObjectURL(r.url));
+      rs.forEach((r) => r.url && URL.revokeObjectURL(r.url));
       return [];
     });
     setResults([]);
@@ -805,6 +818,57 @@ export default function App() {
   useEffect(() => {
     if (!running && resultsKey.current != null && resultsKey.current !== exportKey) clearResults();
   }, [exportKey, running, clearResults]);
+
+  /** Pc-appen: alt gemmes direkte i en mappe med den rigtige FFmpeg (flere kerner, evt. grafikkort). */
+  const runNativeExport = async (signal: AbortSignal): Promise<ExportResult[]> => {
+    const nameOf = (clips: Clip[], title?: string) => withTitle(stampOf(timeOf(clips[0])), title);
+    const groups: { name: string; clips: Clip[] }[] = [];
+    if (perRecording) exportGroups.forEach((g) => groups.push({ name: nameOf(g.clips, g.title), clips: g.clips }));
+    else if (exportMain.length) {
+      const first = timeOf(exportMain[0]);
+      groups.push({
+        name:
+          (exportScope?.title && safeName(exportScope.title)) ||
+          (activeConversation && !exportScope && `${safeName(activeConversation)} ${stampOf(first).slice(0, 10)}`) ||
+          `samlet-${stampOf(first).slice(0, 10)}${exportScope ? '-optagelse' : ''}`,
+        clips: exportMain,
+      });
+    }
+    exportSingles.forEach((c) => groups.push({ name: nameOf([c], c.title), clips: [c] }));
+    const folderName = withTitle(`Klipsamler ${stampOf(Date.now()).slice(0, 16)}`, activeConversation ?? undefined);
+    const outDir = await native!.chooseFolder(folderName);
+    if (!outDir) throw new CancelledError();
+    setPhase(exportMain.length ? 'main' : 'singles');
+    setProgress({ ratio: 0, step: 'encoding', message: 'Gør klar…' });
+    const hw = settings.preset === 'medium' ? null : ((await native!.hardware())?.name ?? null);
+    const job = {
+      outDir,
+      settings,
+      copyAllowed,
+      hw,
+      groups: await Promise.all(
+        groups.map(async (g) => ({
+          name: g.name,
+          ...targetSize(g.clips, settings),
+          files: await Promise.all(
+            g.clips.map(async (c) => ({ path: await pathOf(c.file), trimStart: c.trimStart, trimEnd: c.trimEnd, duration: c.duration })),
+          ),
+        })),
+      ),
+    };
+    const res = await nativeExport(job, signal, setProgress);
+    return [
+      {
+        folder: outDir,
+        saved: res.files,
+        counts: res.counts,
+        size: res.files.reduce((a, f) => a + f.size, 0),
+        fileName: outDir,
+        label: exportScope?.label ?? (activeConversation ? `Samtale: ${activeConversation}` : perRecording ? 'Hver optagelse for sig' : 'Hele samlingen'),
+        clipCount: groups.reduce((a, g) => a + g.clips.length, 0),
+      },
+    ];
+  };
 
   const runExport = async () => {
     const mainList = exportMain;
@@ -824,6 +888,11 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     try {
+      if (native) {
+        setResults(await runNativeExport(signal));
+        setProgress({ ratio: 1, step: 'done', message: 'Færdig' });
+        return;
+      }
       const out: ExportResult[] = [];
       if (mainList.length && perRecording) {
         setPhase('main');
@@ -1024,7 +1093,7 @@ export default function App() {
         </nav>
         <div className="top-right">
           <span className="privacy">
-            <Lock /> Alt sker i din browser
+            <Lock /> {native ? 'Alt sker på din computer' : 'Alt sker i din browser'}
           </span>
           <div className="menu-wrap">
             <button className="icon-btn" onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-label="Indstillinger">
@@ -1234,6 +1303,8 @@ export default function App() {
             outputMode={exportScope || exportGroups.length < 2 ? null : outputMode}
             onOutputMode={setOutputMode}
             groupCount={exportGroups.length}
+            encodeDur={encodeDur}
+            fastCount={fastCount}
             onClearScope={exportScope ? () => setExportScope(null) : undefined}
             singles={exportSingles}
             description={exportDescription}

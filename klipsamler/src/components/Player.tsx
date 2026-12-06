@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import type { Clip } from '../types';
 import { formatDuration, trimmedDuration } from '../lib/format';
 import { Check, Next, Pause, Play, Prev } from './Icons';
+import { native } from '../lib/native';
 
 export interface PlayerApi {
   /** Vis et bestemt tidspunkt (i sekunder fra filens start) i et klip; afspil evt. derfra. */
@@ -281,7 +282,7 @@ export function Player(p: Props) {
                     ? 'Læser klippet…'
                     : item.clip.status === 'error'
                       ? item.clip.error ?? 'Klippet kunne ikke læses'
-                      : 'Kan ikke vises i browseren, men kommer med i eksporten'}
+                      : native ? 'Kan ikke vises her, men kommer med i eksporten' : 'Kan ikke vises i browseren, men kommer med i eksporten'}
                 </span>
               </div>
             )}

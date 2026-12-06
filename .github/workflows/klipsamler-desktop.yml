@@ -1,0 +1,69 @@
+# Bygger Klipsamler til Windows og lægger installationsfilen på udgivelsen "klipsamler-desktop".
+name: Klipsamler til Windows
+
+on:
+  push:
+    paths:
+      - 'klipsamler/**'
+      - '.github/workflows/klipsamler-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: klipsamler-desktop
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: klipsamler
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: klipsamler/package-lock.json
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Byg installationsfil og bærbar udgave
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Tjek at FFmpeg er med i appen
+        shell: bash
+        run: |
+          test -f release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe
+          release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe -hide_banner -version | head -1
+          ls -la release/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Klipsamler-Windows
+          path: klipsamler/release/*.exe
+          if-no-files-found: error
+
+      - name: Læg på udgivelsen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: klipsamler-desktop
+          target_commitish: ${{ github.sha }}
+          name: Klipsamler til Windows
+          body: |
+            **Klipsamler-Setup-….exe** installerer appen (anbefalet). **…-portable.exe** kører uden installation.
+
+            Windows viser måske "Windows beskyttede din pc", fordi appen ikke er signeret. Klik på **Flere oplysninger** og derefter **Kør alligevel**.
+
+            Bygget fra ${{ github.sha }}.
+          files: klipsamler/release/*.exe
+          overwrite_files: true
+          make_latest: true

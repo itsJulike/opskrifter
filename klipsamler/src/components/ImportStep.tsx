@@ -1,4 +1,7 @@
-import { Arrow, Info, Lock, Upload } from './Icons';
+import { Arrow, Download, Info, Lock, Upload } from './Icons';
+import { native } from '../lib/native';
+
+export const DESKTOP_URL = 'https://github.com/itsJulike/opskrifter/releases/tag/klipsamler-desktop';
 
 interface Props {
   isTouch: boolean;
@@ -75,6 +78,16 @@ export function ImportStep({ isTouch, onPick, busy, existing, onContinue }: Prop
             <p>Få én samlet MP4, og enkeltklippene som separate videoer. Klar til at gemme eller dele.</p>
           </li>
         </ol>
+      )}
+
+      {!isTouch && !native && (
+        <p className="callout desktop-tip">
+          <Download size={16} />
+          <span>
+            Mange klip? <a href={DESKTOP_URL} target="_blank" rel="noreferrer">Hent Klipsamler til Windows</a>. Pc-appen bruger
+            hele computerens kraft, sætter optagelser sammen uden genkodning og gemmer videoerne direkte i en mappe.
+          </span>
+        </p>
       )}
 
       <p className="muted small">

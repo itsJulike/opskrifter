@@ -8,6 +8,11 @@ trimme dem og til sidst samle dem.
 **Alt foregår i din browser.** Der er ingen server, og dine videoer bliver aldrig uploadet. Selve
 videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 
+**Mange klip? Brug pc-appen.** Den samme app findes også til Windows (se
+[Klipsamler til Windows](#klipsamler-til-windows)). Den bruger den rigtige FFmpeg med alle processorens
+kerner og evt. grafikkortet. Utrimmede optagelser sættes sammen uden genkodning, og videoerne gemmes
+direkte i en mappe. Webappen er stadig god til et par klip på telefonen.
+
 ## Funktioner
 
 - **Import:** Træk filer ind, eller vælg dem med filvælgeren. Du kan vælge mange på én gang
@@ -136,6 +141,42 @@ npm run build && npm run test:e2e   # browsertests med rigtig ffmpeg.wasm
 Browsertestene laver syntetiske testklip med `ffmpeg` (skal være installeret) og bruger Playwright
 med Chromium.
 
+## Klipsamler til Windows
+
+Pc-appen er den samme brugerflade pakket med Electron, men eksporten kører med en rigtig FFmpeg
+(`ffmpeg-static`) i stedet for FFmpeg.wasm:
+
+- **Uden genkodning, når det kan lade sig gøre:** Et utrimmet enkeltklip kopieres. En optagelse af
+  utrimmede dele sættes sammen med `-c copy`, når opløsning og retning står til "som klippene". Før
+  det tjekkes det, at alle dele har samme codec, profil, pixelformat, opløsning og lydformat. Bagefter
+  kontrolleres det, at den færdige video er lige så lang som delene tilsammen. Ellers kodes den om.
+- **Hurtig genkodning:** `libx264` bruger alle kerner. Et NVIDIA-, Intel- eller AMD-grafikkort bruges, hvis
+  det virker (det prøves først med en lille testkodning). Med "Bedste komprimering" bruges altid processoren.
+- **Gemmer i en mappe:** Du vælger hvor, og appen laver en undermappe som `Klipsamler 2026-12-06_14-30`.
+  Der er ingen ZIP og ingen grænse for browserens hukommelse.
+
+**Hent den:** under udgivelsen
+[klipsamler-desktop](https://github.com/itsJulike/opskrifter/releases/tag/klipsamler-desktop). Der er to filer:
+
+- `Klipsamler-Setup-….exe` installerer appen med genvej i Start-menuen (anbefalet).
+- `Klipsamler-…-portable.exe` kører direkte uden installation.
+
+Appen er ikke kodesigneret. Første gang viser Windows derfor måske "Windows beskyttede din pc". Klik
+på **Flere oplysninger** og derefter **Kør alligevel**.
+
+**Bygning:** Workflowet `.github/workflows/klipsamler-desktop.yml` (i repoets rod) bygger appen på
+Windows ved hvert push, der ændrer `klipsamler/`. Det lægger filerne på udgivelsen. Lokalt:
+
+```bash
+npm run desktop          # byg webdelen og start pc-appen
+npm run dist:win         # lav installationsfilerne i release/ (skal køres på Windows)
+npm run build && npm run test:desktop   # test af pc-appen (Linux uden skærm: xvfb-run -a npm run test:desktop)
+```
+
+`electron/main.cjs` åbner vinduet og håndterer mappevalg. `electron/preload.cjs` er broen
+(`window.klipNative`). `electron/engine.cjs` er videomotoren. I webdelen ligger broen i
+`src/lib/native.ts`, og den er `undefined` i browseren. Så kører alt som før.
+
 ## Udgiv på GitHub Pages
 
 Appen er rene statiske filer (`dist/`). Den bruger **single-threaded** `@ffmpeg/core`, som ikke
@@ -163,6 +204,8 @@ klipsamler/
 ├── index.html
 ├── vite.config.ts            base './', FFmpeg udelukket fra pre-bundling
 ├── .github/workflows/deploy.yml
+├── electron/                 pc-appen: main.cjs (vindue), preload.cjs (bro), engine.cjs (FFmpeg)
+├── build/icon.png            app-ikon
 └── src/
     ├── main.tsx
     ├── App.tsx               tilstand, import, sortering, sektioner/tidsgab, drag-and-drop, eksport
@@ -173,6 +216,7 @@ klipsamler/
     │   ├── zip.ts            ZIP-læser (central directory, ZIP64, deflate via DecompressionStream)
     │   ├── history.ts        lokal importhistorik til "set før"
     │   ├── engine.ts         FFmpeg.wasm: kø, WORKERFS-montering, normalisering og concat
+    │   ├── native.ts         bro til pc-appens videomotor (undefined i browseren)
     │   └── format.ts         formatering af tid, datoer og størrelser
     └── components/
         ├── ImportStep.tsx    trin 1: træk filer ind

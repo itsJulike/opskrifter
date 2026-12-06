@@ -3,11 +3,17 @@ import type { Clip, ExportProgress, ExportSettings } from '../types';
 import { Player } from './Player';
 import { formatBytes, formatDuration, trimmedDuration } from '../lib/format';
 import { autoShortSide, targetSize } from '../lib/engine';
+import { native } from '../lib/native';
 import { Alert, Back, Check, Close, Download, Film, Play, Share } from './Icons';
 
 export interface ExportResult {
-  blob: Blob;
-  url: string;
+  /** Webappen: filen (eller ZIP'en) i hukommelsen. */
+  blob?: Blob;
+  url?: string;
+  /** Pc-appen: mappen, videoerne er gemt i. */
+  folder?: string;
+  saved?: { name: string; size: number }[];
+  counts?: { copied: number; joined: number; encoded: number };
   size: number;
   fileName: string;
   label: string;
@@ -30,6 +36,10 @@ interface Props {
   outputMode: 'one' | 'perRecording' | null;
   onOutputMode: (m: 'one' | 'perRecording') => void;
   groupCount: number;
+  /** Sekunder video, der skal genkodes (resten kopieres eller sættes sammen uden genkodning). */
+  encodeDur: number;
+  /** Videoer, der kan laves uden genkodning. */
+  fastCount: number;
   singles: Clip[];
   /** Fx "4 optagelser + 6 enkeltklip · 14 klip · én MP4". */
   description: string;
@@ -82,8 +92,46 @@ function Segmented<T extends string | number>(props: { label: string; value: T; 
   );
 }
 
+function FolderCard({ r }: { r: ExportResult }) {
+  const saved = r.saved ?? [];
+  const c = r.counts;
+  const fast = c ? c.copied + c.joined : 0;
+  return (
+    <div className="result-card">
+      <ul className="file-list">
+        {saved.slice(0, 200).map((f) => (
+          <li key={f.name}>
+            <Film size={16} /> <span>{f.name}</span> <span className="muted">{formatBytes(f.size)}</span>
+          </li>
+        ))}
+        {saved.length > 200 && <li className="muted">… og {saved.length - 200} mere</li>}
+      </ul>
+      <div className="result-info">
+        <span className="ok-dot">
+          <Check size={14} />
+        </span>
+        <div>
+          <h3>{saved.length === 1 ? 'Din video er gemt' : `${saved.length} videoer er gemt`}</h3>
+          <p className="muted small">
+            {r.label} · {r.clipCount} klip · {formatBytes(r.size)}
+            {c && fast > 0 && ` · ${fast} uden genkodning`}
+          </p>
+          <p className="muted small folder-path">{r.folder}</p>
+        </div>
+      </div>
+      <div className="btn-col">
+        <button className="btn primary big" onClick={() => void native?.openFolder(r.folder!)}>
+          <Film /> Åbn mappen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ResultCard({ r, isMobile }: { r: ExportResult; isMobile: boolean }) {
-  const files = r.files ?? [new File([r.blob], r.fileName, { type: r.blob.type || 'video/mp4' })];
+  if (r.folder) return <FolderCard r={r} />;
+  const blob = r.blob!;
+  const files = r.files ?? [new File([blob], r.fileName, { type: blob.type || 'video/mp4' })];
   const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ files });
   const share = async () => {
     try {
@@ -139,7 +187,12 @@ export function ExportStep(p: Props) {
   const { w, h } = targetSize(p.main.length ? p.main : p.singles, s);
   const pixels = (w * h) / (720 * 1280);
   const speed = { ultrafast: 0.5, superfast: 0.65, veryfast: 0.8, faster: 1, medium: 1.6 }[s.preset];
-  const estSec = ((mainDur * s.fps * pixels * speed) / 25) * (p.isMobile ? 3.5 : 1);
+  // Webappens FFmpeg kører på én kerne i browseren; pc-appens bruger alle kerner (og evt. grafikkortet).
+  const estSec = ((p.encodeDur * s.fps * pixels * speed) / 25) * (native ? 0.12 : p.isMobile ? 3.5 : 1);
+  const estText =
+    p.encodeDur < 1
+      ? 'intet skal genkodes, så det går hurtigt'
+      : `ca. ${Math.max(1, Math.round(estSec / 60))} min at behandle${p.fastCount ? ` (${p.fastCount} videoer uden genkodning)` : ''}`;
   const nothing = !p.main.length && !p.singles.length;
   const done = !p.running && p.results.length > 0;
   const pct = Math.round((p.progress?.ratio ?? 0) * 100);
@@ -153,7 +206,7 @@ export function ExportStep(p: Props) {
     const st = p.phase === 'singles' || done ? 'done' : p.progress?.step;
     steps.push({ text: 'Videomotor indlæst', state: st === 'loading' ? 'active' : st ? 'done' : 'todo' });
     steps.push({ text: `Koder ${p.main.length} klip til samme format`, state: st === 'encoding' ? 'active' : st === 'joining' || st === 'done' ? 'done' : 'todo' });
-    if (perRecording) steps.push({ text: `Laver ${p.groupCount} videoer og pakker dem i én ZIP`, state: st === 'done' ? 'done' : st === 'encoding' ? 'active' : 'todo' });
+    if (perRecording) steps.push({ text: `Laver ${p.groupCount} videoer og ${native ? 'gemmer dem i en mappe' : 'pakker dem i én ZIP'}`, state: st === 'done' ? 'done' : st === 'encoding' ? 'active' : 'todo' });
     else steps.push({ text: 'Sætter sammen til én MP4', state: st === 'joining' ? 'active' : st === 'done' ? 'done' : 'todo' });
   }
   if (p.singles.length) {
@@ -276,7 +329,7 @@ export function ExportStep(p: Props) {
           </details>
           {p.main.length > 0 && (
             <p className="muted small">
-              {w}×{h} · H.264/AAC · {formatBytes(bytes)} kildedata · ca. {Math.max(1, Math.round(estSec / 60))} min at behandle
+              {w}×{h} · H.264/AAC · {formatBytes(bytes)} kildedata · {estText}
             </p>
           )}
         </div>
@@ -286,7 +339,7 @@ export function ExportStep(p: Props) {
         {done ? (
           <>
             {p.results.map((r) => (
-              <ResultCard key={r.url} r={r} isMobile={p.isMobile} />
+              <ResultCard key={r.url ?? r.folder ?? r.fileName} r={r} isMobile={p.isMobile} />
             ))}
             <button className="text-btn" onClick={p.onReset}>
               Eksportér igen med andre indstillinger
@@ -324,7 +377,7 @@ export function ExportStep(p: Props) {
             </ol>
             <div className="progress-foot">
               <span className="muted small">
-                {p.isMobile ? 'Bliv på siden, og lås ikke telefonen, til den er færdig.' : 'Lad fanen være åben, til den er færdig.'}
+                {native ? 'Du kan bruge pc\'en imens. Lad Klipsamler være åben, til den er færdig.' : p.isMobile ? 'Bliv på siden, og lås ikke telefonen, til den er færdig.' : 'Lad fanen være åben, til den er færdig.'}
               </span>
               {p.running ? (
                 <button className="btn" onClick={p.onCancel}>
@@ -362,12 +415,12 @@ export function ExportStep(p: Props) {
           <div className="panel start-panel">
             <h2>Alt klar</h2>
             <p className="muted">
-              {p.main.length > 0 && (perRecording ? `Du får ${p.groupCount} videoer, én pr. optagelse og enkeltklip, i én ZIP` : `Du får én MP4 på ${formatDuration(mainDur)}`)}
+              {p.main.length > 0 && (perRecording ? `Du får ${p.groupCount} videoer, én pr. optagelse og enkeltklip, ${native ? 'i en mappe, du vælger' : 'i én ZIP'}` : `Du får én MP4 på ${formatDuration(mainDur)}`)}
               {p.main.length > 0 && p.singles.length > 0 && ' og '}
               {p.singles.length > 0 && `${p.singles.length} enkeltklip som separate videoer`}
               {nothing ? 'Der er ikke noget at eksportere.' : '.'}
             </p>
-            {(bytes > SOFT_LIMIT_BYTES || mainDur > SOFT_LIMIT_SECONDS) && (
+            {!native && (bytes > SOFT_LIMIT_BYTES || mainDur > SOFT_LIMIT_SECONDS) && (
               <p className="callout warn">
                 <Alert />
                 <span>

@@ -8,22 +8,73 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "node e2e/smoke.mjs && node e2e/regressions.mjs"
+    "test:e2e": "node e2e/smoke.mjs && node e2e/regressions.mjs",
+    "desktop": "vite build && electron .",
+    "dist:win": "vite build && electron-builder --win --publish never",
+    "test:desktop": "node e2e/desktop.mjs"
   },
   "dependencies": {
+    "ffmpeg-static": "^5.3.0"
+  },
+  "devDependencies": {
     "@ffmpeg/core": "0.12.10",
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.2",
     "@fontsource-variable/inter": "^5.3.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
-  "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "typescript": "^5.6.0",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "main": "electron/main.cjs",
+  "description": "Saml Snapchat-klip til videoer",
+  "author": "Klipsamler",
+  "build": {
+    "appId": "dk.klipsamler.app",
+    "productName": "Klipsamler",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Klipsamler-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Klipsamler-${version}-portable.${ext}"
+    }
   }
 }
