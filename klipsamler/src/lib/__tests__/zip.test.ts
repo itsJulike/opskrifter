@@ -35,4 +35,15 @@ describe('createZip → listZip/extractEntry', () => {
     expect(res.skippedOther).toBe(2);
     expect(res.errors).toEqual([]);
   });
+  it('extractVideosFromZip tager snap- og chathistorikkens HTML-sider med', async () => {
+    const zip = await createZip([
+      { name: 'html/snap_history/subpage_x.html', blob: file('a', '<h1>Snaphistorik med X</h1>'), mtime: Date.now() },
+      { name: 'html/chat_history/subpage_y.html', blob: file('b', 'chat'), mtime: Date.now() },
+      { name: 'html/faq.html', blob: file('c', 'faq'), mtime: Date.now() },
+      { name: 'chat_media/2025-01-01_b~x.mp4', blob: file('d', '1'), mtime: Date.now() },
+    ]);
+    const res = await extractVideosFromZip(new File([zip], 'udtraek.zip'), () => {});
+    expect(res.historyPages).toEqual(['<h1>Snaphistorik med X</h1>', 'chat']);
+    expect(res.videos).toHaveLength(1);
+  });
 });

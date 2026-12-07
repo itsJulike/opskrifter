@@ -162,6 +162,8 @@ export interface ZipImportResult {
   errors: string[];
   /** Indholdet af chat_history.json, hvis udtrækket har den (bruges til at finde samtalen for hver video). */
   chatHistory?: string;
+  /** Sider fra HTML-udtrækket (html/snap_history/… og html/chat_history/…), til at finde samtalen ud fra tidspunktet. */
+  historyPages: string[];
 }
 
 /** Finder og pakker alle videoer ud af en ZIP-fil. */
@@ -173,7 +175,15 @@ export async function extractVideosFromZip(
   const videoEntries = entries.filter(
     (e) => !e.name.startsWith('._') && !e.path.includes('__MACOSX/') && looksLikeVideo(new File([], e.name)),
   );
-  const result: ZipImportResult = { videos: [], skippedOther: entries.length - videoEntries.length, errors: [] };
+  const result: ZipImportResult = { videos: [], skippedOther: entries.length - videoEntries.length, errors: [], historyPages: [] };
+  for (const e of entries) {
+    if (e.path.includes('__MACOSX/') || !/(^|\/)(snap|chat)_history\/[^/]+\.html?$/i.test(e.path)) continue;
+    try {
+      result.historyPages.push(await (await extractEntry(zip, e)).text());
+    } catch {
+      /* en side, der ikke kan læses, koster kun den samtale */
+    }
+  }
   const chat = entries.find((e) => e.name.toLowerCase() === 'chat_history.json' && !e.path.includes('__MACOSX/'));
   if (chat) {
     try {

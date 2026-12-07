@@ -28,6 +28,16 @@ writeFileSync(
   }),
 );
 const all = [...parts, alone];
+// Syntetiske sider i samme opbygning som Snapchats HTML-udtræk (html/snap_history/subpage_….html).
+const histRow = (sender, type, time) =>
+  `<div style="background: #f2f2f2;"><span><div><div><h4 style="float: left ">${sender}</h4></div><div>` +
+  `<span style="left: 50%; position: absolute; font-weight: bold; padding-top: 13px;">${type}</span></div></div>` +
+  `<h6 style="color: gray;">${time} UTC</h6></span></div>`;
+const histPage = (name, rows) => `<html><body><div class="rightpanel"><div style="display: flex"><h1> Snaphistorik med ${name}</h1></div>${rows.join('')}</div></body></html>`;
+const hist = { fam: join(dir, 'subpage_fam.html'), ven: join(dir, 'subpage_ven.html') };
+// De to dele (optaget 12:00:00) sendes samlet til Familien; de to enlige klip til ven_1.
+writeFileSync(hist.fam, histPage('Familien', [histRow('mor', 'VIDEO', '2025-06-01 12:00:20'), histRow('mor', 'VIDEO', '2025-06-01 12:00:21')]));
+writeFileSync(hist.ven, histPage('ven_1', [histRow('mig', 'VIDEO', '2025-06-01 12:10:30'), histRow('mig', 'VIDEO', '2025-06-01 12:20:40')]));
 // En ødelagt fil 20 sek efter det enlige klip: så kan appen ikke være sikker på, at det står alene.
 const broken = join(dir, 'broken.mp4');
 writeFileSync(broken, 'ikke en video');
@@ -182,6 +192,22 @@ await test('Samtaler fra chat_history.json', async (page) => {
   assert.equal(await page.locator('.entry').count() + (await page.locator('.single').count()), 1);
   await page.getByRole('button', { name: 'Videre til eksport' }).click();
   assert.ok(await page.getByText('Samtale: Familien').first().isVisible());
+});
+
+await test('Samtaler fra Snapchats HTML-historik (på tidspunkt), også når historikken kommer bagefter', async (page) => {
+  await load(page, [...parts, alone, alone2]);
+  assert.equal(await page.locator('.conv-select').count(), 0);
+  await page.setInputFiles('input[type=file]', [hist.fam, hist.ven]);
+  await page.locator('.conv-select').waitFor();
+  const options = await page.locator('.conv-select option').allInnerTexts();
+  assert.deepEqual(options, ['Alle samtaler', 'Familien (2)', 'ven_1 (2)']);
+  assert.ok(await page.getByText(/2 samtaler med 4 sendte videoer/).isVisible());
+  // Sendt som én snap hver: de enlige klip er sikre enkeltklip, også uden billedanalysen.
+  await page.locator('.conv-select select').selectOption('ven_1');
+  assert.equal(await chipCount(page, 'Tjek'), 0);
+  await page.locator('.conv-select select').selectOption('Familien');
+  await page.locator('.entry').first().click();
+  assert.ok(await page.locator('.meta').getByText('sendt af mor').isVisible());
 });
 
 await test('Et "tjek"-klip kan bekræftes som enkeltklip', async (page) => {

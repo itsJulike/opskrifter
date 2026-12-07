@@ -37,7 +37,7 @@ export function ImportStep({ isTouch, onPick, busy, existing, onContinue }: Prop
         ) : (
           <>
             <span className="dz-title">{isTouch ? 'Vælg fra Filer' : 'Træk ZIP-filer eller videoer herind'}</span>
-            <span className="muted">ZIP fra Snapchats "Download my data" · MP4 · MOV · flere på én gang</span>
+            <span className="muted">ZIP fra Snapchats "Download my data" · MP4 · MOV · snap- og chathistorik (HTML) · flere på én gang</span>
             <span className="btn primary big">{existing ? 'Tilføj flere filer' : 'Vælg filer'}</span>
           </>
         )}

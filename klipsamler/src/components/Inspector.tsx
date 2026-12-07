@@ -25,6 +25,8 @@ interface Props {
   onRemove: () => void;
   /** Sat på telefon, hvor inspektøren er et vindue nedefra. */
   onClose?: () => void;
+  /** Fra Snapchats historik: hvem sendte klippet, og i hvilke samtaler. */
+  sent?: { convs: string[]; sender: string; how: 'time' | 'day' };
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
@@ -76,7 +78,7 @@ function TimeField({ label, value, max, onCommit }: { label: string; value: numb
 }
 
 /** Det valgte klip: med i videoen, beskæring, sammenhæng og metadata. */
-export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onConfirmAlone, memory, onMove, canMoveUp, canMoveDown, onRemove, onClose }: Props) {
+export function Inspector({ clip, position, count, datePref, onChange, onPreview, link, single, onConfirmAlone, memory, onMove, canMoveUp, canMoveDown, onRemove, onClose, sent }: Props) {
   const duration = clip.duration ?? 0;
   const start = clip.trimStart;
   const end = clip.trimEnd ?? duration;
@@ -229,6 +231,16 @@ export function Inspector({ clip, position, count, datePref, onChange, onPreview
         <dd className="mono">{clip.width && clip.height ? `${clip.width}×${clip.height}` : '–'}</dd>
         <dt>Størrelse</dt>
         <dd>{formatBytes(clip.size)}</dd>
+        {sent && (
+          <>
+            <dt>Samtale</dt>
+            <dd>
+              {sent.convs.join(', ')}
+              {sent.sender && <span className="muted"> · sendt af {sent.sender}</span>}
+              {sent.how === 'day' && <span className="muted"> (ud fra dagen)</span>}
+            </dd>
+          </>
+        )}
         {clip.source && (
           <>
             <dt>Kilde</dt>

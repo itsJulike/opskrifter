@@ -18,7 +18,7 @@ direkte i en mappe. Webappen er stadig god til et par klip på telefonen.
 - **Import:** Træk filer ind, eller vælg dem med filvælgeren. Du kan vælge mange på én gang
   (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv` m.fl.). Filer, der ikke er video, og dubletter springes over.
 - **ZIP-import (Snapchats "Download my data"):** Træk ZIP-filerne direkte ind uden at pakke dem ud.
-  Videoerne pakkes ud lokalt i browseren. Overlays, billeder, JSON og HTML ignoreres. Du kan trække
+  Videoerne pakkes ud lokalt i browseren. Overlays og billeder ignoreres. Chathistorik (JSON) og snap- og chathistorik (HTML) bruges til samtaler. Du kan trække
   flere ZIP-filer ind på én gang (fx `mydata~….zip` og `mydata~…-2.zip`). Store udtræk (ZIP64, over
   4 GB) understøttes. Snapchat-filnavne indeholder kun datoen (`2023-08-01_b~….mp4`), så klokkeslættet
   tages fra ZIP-filens tidsstempel for filen, når det ligger på samme dag.
@@ -28,10 +28,22 @@ direkte i en mappe. Webappen er stadig god til et par klip på telefonen.
 - **Rettelser huskes:** Navne, beskæring, fravalg, koblinger og bekræftede enkeltklip gemmes lokalt
   i browseren (genkendt på filnavn og størrelse). Importerer du de samme klip igen, er rettelserne
   der stadig. "Glem importhistorik og gemte rettelser" i menuen ⋯ nulstiller.
-- **Samtaler:** Har ZIP-udtrækket en `chat_history.json` (eller trækker du filen ind for sig), prøver
-  appen at koble hver video til sin samtale via medie-ID'et i filnavnet. Lykkes det, kan du vælge en
-  samtale øverst i sidepanelet, og så gælder listen og eksporten kun den samtale. Snapchats format er
-  ikke dokumenteret, så det er afprøvet på et opdigtet eksempel, ikke på et rigtigt udtræk endnu.
+- **Samtaler:** Appen kobler hver video til den samtale, den blev sendt i, så du kan vælge en
+  samtale øverst i sidepanelet. Så gælder listen og eksporten kun den samtale. Det sker på to måder:
+  - **HTML-udtrækket** (`html/snap_history/subpage_….html` og `html/chat_history/subpage_….html`, eller
+    hele ZIP-filen): siderne har afsender, type og tidspunkt for hver snap, men ingen medie-ID'er. Et
+    klip kobles derfor til den afsendelse, der ligger tættest efter klippets tidsstempel (op til 2 min
+    før og 10 min efter). Snaps fra samme person med højst 3 sek imellem regnes som én afsendelse, dvs.
+    én optagelse. Er samme snap sendt til flere samtaler på én gang, står klippet under dem alle.
+    Kendes kun datoen (filnavn uden klokkeslæt), gættes samtalen kun, hvis alle videoer den dag kom fra
+    én samtale. Det valgte klip viser samtalen og hvem der sendte det. Historikken kan trækkes ind før
+    eller efter klippene.
+  - **`chat_history.json`** (ældre udtræk): via medie-ID'et i filnavnet. Formatet er ikke dokumenteret,
+    så det er kun afprøvet på et opdigtet eksempel.
+- **Samlinger ud fra historikken:** Klip fra samme afsendelse er dele af samme optagelse, også hvis der
+  er mere end 15 sek imellem. Klip fra hver sin afsendelse er to optagelser, også hvis der er under
+  15 sek imellem. Et klip, der blev sendt som én enkelt snap, regnes som et sikkert enkeltklip.
+  Billedsammenligningen bruges stadig, og historikken ændrer ikke på den.
 - **Metadata:** Hvert klip viser filnavn, varighed, opløsning, størrelse, tidsstempel og en thumbnail.
 - **Kronologisk sortering:** Optagelsestidspunktet findes i denne rækkefølge:
   1. MP4/MOV-metadata (`creation_time` i `mvhd`-boksen, som læses direkte fra filen)

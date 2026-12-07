@@ -102,7 +102,12 @@ export const TIME_LINK_MS = 15_000;
  * Inden for en klynge af klip med næsten samme tidspunkt matches de bedste overgange
  * først, så hver del højst får én forgænger og én efterfølger, uden ringe.
  */
-export function findLinks(clips: Clip[], timeOf: (c: Clip) => number): Map<string, string> {
+export function findLinks(
+  clips: Clip[],
+  timeOf: (c: Clip) => number,
+  /** Fra Snapchats historik: true = samme afsendelse, false = hver sin, null = ukendt. */
+  sameSending?: (a: string, b: string) => boolean | null,
+): Map<string, string> {
   const next = new Map<string, string>();
   const prev = new Map<string, string>();
   const sorted = [...clips].filter((c) => c.sig && !isMemory(c)).sort((a, b) => timeOf(a) - timeOf(b));
@@ -155,16 +160,30 @@ export function findLinks(clips: Clip[], timeOf: (c: Clip) => number): Map<strin
     for (let n = next.get(cur); n; n = next.get(cur)) cur = n;
     return cur;
   };
+  const join = (a: string, b: string) => {
+    const headB = headOf(b);
+    if (headOf(a) === headB) return;
+    const tail = tailOf(a);
+    next.set(tail, headB);
+    prev.set(headB, tail);
+  };
   const timed = clips.filter((c) => !isMemory(c) && c.status !== 'error').sort((a, b) => timeOf(a) - timeOf(b));
   for (let i = 1; i < timed.length; i++) {
     const a = timed[i - 1];
     const b = timed[i];
-    if (timeOf(b) - timeOf(a) > TIME_LINK_MS) continue;
-    const headB = headOf(b.id);
-    if (headOf(a.id) === headB) continue;
-    const tail = tailOf(a.id);
-    next.set(tail, headB);
-    prev.set(headB, tail);
+    // Historikken vinder over tidsreglen: sendt hver for sig er to optagelser, også med få sekunder imellem.
+    if (timeOf(b) - timeOf(a) > TIME_LINK_MS || sameSending?.(a.id, b.id) === false) continue;
+    join(a.id, b.id);
+  }
+  // Klip fra samme afsendelse er dele af samme optagelse, også når der er længere imellem.
+  if (sameSending) {
+    for (let i = 0; i < timed.length; i++) {
+      for (let j = i + 1; j < timed.length; j++) {
+        if (sameSending(timed[i].id, timed[j].id) !== true) continue;
+        join(timed[i].id, timed[j].id);
+        break;
+      }
+    }
   }
   return next;
 }

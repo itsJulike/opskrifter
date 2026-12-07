@@ -5,6 +5,7 @@ import { clipDate, fmtTime, formatDuration, sameDay, trimmedDuration } from './l
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
 import { safeName, stampOf, withTitle } from './lib/names';
 import { conversationFor, parseChatHistory, type ChatIndex } from './lib/chat';
+import { buildBursts, matchClips, parseHistoryPage, sameSending, type Burst, type HistoryMatch, type HistoryPage, type TimedClip } from './lib/snaphistory';
 import { applyEdit, forgetEdits, forgetRemoved, fpOf, linkKeys, loadEdits, rememberRemoved, saveEdits } from './lib/edits';
 import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { fingerprint, forgetAll, remember, seenBefore } from './lib/history';
@@ -23,6 +24,18 @@ import { Arrow, Check, ChevronLeft, ChevronRight, Lock, Logo, More, Plus, Scisso
 const datePref: DatePreference = 'auto';
 
 let idCounter = 0;
+/** Klippets tid til at slå op i Snapchats historik; Snapchat-filnavne uden klokkeslæt giver kun dagen. */
+function timedClip(c: Clip): TimedClip {
+  const { ms, source } = clipDate(c, datePref);
+  const d = new Date(ms);
+  const day = c.name.match(/^(\d{4}-\d{2}-\d{2})_/)?.[1];
+  const noon = d.getHours() === 12 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
+  return source === 'filename' && day && noon ? { id: c.id, ms, dayOnly: day } : { id: c.id, ms };
+}
+/** Sendt som én enkelt snap: klippet er en hel optagelse for sig. */
+const sentAlone = (m?: HistoryMatch) => m?.burst?.count === 1;
+const historyFor = (list: Clip[], bursts: Burst[]) => matchClips(list.map(timedClip), bursts);
+
 const newId = () => `c${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
 const DEFAULT_SETTINGS: ExportSettings = { shortSide: 'auto', orientation: 'auto', fit: 'fill', fps: 30, crf: 23, preset: 'veryfast' };
@@ -126,6 +139,11 @@ export default function App() {
   /** Medie-ID → samtale, fra chat_history.json. */
   const [chatIndex, setChatIndex] = useState<ChatIndex>(() => new Map());
   const [conversation, setConversation] = useState<string | null>(null);
+  /** Sider fra Snapchats HTML-udtræk (snap- og chathistorik), nøgle = indholdets fingeraftryk. */
+  const [historyPages, setHistoryPages] = useState<Map<string, HistoryPage>>(() => new Map());
+  const bursts = useMemo(() => buildBursts([...historyPages.values()]), [historyPages]);
+  const burstsRef = useRef<Burst[]>(bursts);
+  burstsRef.current = bursts;
   /** Eksportér én samlet video eller én video pr. optagelse. */
   const [outputMode, setOutputModeState] = useState<'one' | 'perRecording'>(() =>
     localStorage.getItem('klipsamler:outputMode') === 'one' ? 'one' : 'perRecording',
@@ -253,7 +271,8 @@ export default function App() {
   const arrange = useCallback(
     (list: Clip[]) => {
       const timeOf = (c: Clip) => clipDate(c, datePref).ms;
-      return arrangeByRecording(sortChronologically(list), findLinks(list, timeOf), timeOf);
+      const hist = historyFor(list, burstsRef.current);
+      return arrangeByRecording(sortChronologically(list), findLinks(list, timeOf, (a, b) => sameSending(hist, a, b)), timeOf);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [datePref],
@@ -281,9 +300,12 @@ export default function App() {
       // ZIP-filer (fx Snapchats "Download my data"): pak videoerne ud lokalt.
       const zips = dropped.filter(isZip);
       const jsons = dropped.filter((f) => /\.json$/i.test(f.name));
-      const all = dropped.filter((f) => !isZip(f) && !jsons.includes(f));
+      const htmls = dropped.filter((f) => /\.html?$/i.test(f.name));
+      const all = dropped.filter((f) => !isZip(f) && !jsons.includes(f) && !htmls.includes(f));
       const chatTexts: string[] = [];
       for (const j of jsons) chatTexts.push(await j.text());
+      const htmlTexts: string[] = [];
+      for (const h of htmls) htmlTexts.push(await h.text());
       for (const zip of zips) {
         try {
           setZipStatus(`Læser ${zip.name}…`);
@@ -292,6 +314,7 @@ export default function App() {
           );
           res.videos.forEach((v) => sourceOf.set(v, zip.name));
           if (res.chatHistory) chatTexts.push(res.chatHistory);
+          htmlTexts.push(...res.historyPages);
           all.push(...res.videos);
           skipped.push(...res.errors);
           notes.push(
@@ -316,6 +339,21 @@ export default function App() {
         } else notes.push('Chathistorikken blev læst, men indeholdt ingen medie-ID\'er, så videoerne kan ikke kobles til samtaler');
       }
 
+      if (htmlTexts.length) {
+        const pages = new Map<string, HistoryPage>();
+        for (const html of htmlTexts) {
+          const page = parseHistoryPage(html);
+          if (!page) continue;
+          const ev = page.events;
+          pages.set(`${page.title}|${ev.length}|${ev[0]?.ms}|${ev[ev.length - 1]?.ms}|${ev[0]?.sender}`, page);
+        }
+        const videos = [...pages.values()].reduce((a, p) => a + p.events.length, 0);
+        if (pages.size) {
+          setHistoryPages((prev) => new Map([...prev, ...pages]));
+          notes.push(`Snapchat-historik: ${pages.size} ${pages.size === 1 ? 'samtale' : 'samtaler'} med ${videos} sendte videoer`);
+        } else if (!all.length) notes.push('HTML-filerne var ikke snap- eller chathistorik fra Snapchat');
+      }
+
       const files = all.filter(looksLikeVideo);
       skipped.push(...all.filter((f) => !looksLikeVideo(f)).map((f) => `${f.name}: ikke en videofil`));
       const existing = new Set(clipsRef.current.map((c) => `${c.name}|${c.size}|${c.file.lastModified}`));
@@ -338,7 +376,11 @@ export default function App() {
       setImportErrors(skipped);
       setImportNotes(notes);
       if (!fresh.length) {
-        if (clipsRef.current.length && chatTexts.length) setStep('review');
+        if (clipsRef.current.length && (chatTexts.length || htmlTexts.length)) {
+          // Historik til klip, der allerede er indlæst: ordn dem igen med de nye oplysninger.
+          if (htmlTexts.length) requestAnimationFrame(() => setClips((cs) => arrange(cs)));
+          setStep('review');
+        }
         return;
       }
       const stored = loadEdits();
@@ -480,7 +522,11 @@ export default function App() {
 
   // ---------- Sektioner og tidsgab ----------
   const thresholdMs = thresholdMin * 60 * 1000;
-  const links = useMemo(() => findLinks(clips, (c) => clipDate(c, datePref).ms), [clips, datePref]);
+  const history = useMemo(() => historyFor(clips, bursts), [clips, bursts]);
+  const links = useMemo(
+    () => findLinks(clips, (c) => clipDate(c, datePref).ms, (a, b) => sameSending(history, a, b)),
+    [clips, history],
+  );
   const isLinked = useCallback(
     (prev: Clip, cur: Clip) => {
       const k = `${prev.id}|${cur.id}`;
@@ -523,25 +569,29 @@ export default function App() {
     const timeOf = (c: Clip) => clipDate(c, datePref).ms;
     const manual = (id: string) => [...breaks].some((k) => k.split('|').includes(id));
     return new Set(
-      singles.filter((c) => !isMemory(c) && (confirmedAlone.has(c.id) || manual(c.id) || isSurelyAlone(c, clips, timeOf))).map((c) => c.id),
+      singles
+        .filter((c) => !isMemory(c) && (confirmedAlone.has(c.id) || manual(c.id) || sentAlone(history.get(c.id)) || isSurelyAlone(c, clips, timeOf)))
+        .map((c) => c.id),
     );
-  }, [singles, clips, breaks, confirmedAlone]);
+  }, [singles, clips, breaks, confirmedAlone, history]);
   // ---------- Samtaler (fra chat_history.json) ----------
   const convOf = useMemo(() => {
-    const m = new Map<string, string>();
-    if (chatIndex.size) for (const c of clips) {
-      const name = conversationFor(c.name, chatIndex);
-      if (name) m.set(c.id, name);
+    const m = new Map<string, string[]>();
+    for (const c of clips) {
+      const names = new Set(history.get(c.id)?.convs ?? []);
+      const byId = chatIndex.size ? conversationFor(c.name, chatIndex) : null;
+      if (byId) names.add(byId);
+      if (names.size) m.set(c.id, [...names]);
     }
     return m;
-  }, [clips, chatIndex]);
+  }, [clips, chatIndex, history]);
   const conversations = useMemo(() => {
     const n = new Map<string, number>();
-    convOf.forEach((name) => n.set(name, (n.get(name) ?? 0) + 1));
+    convOf.forEach((names) => names.forEach((name) => n.set(name, (n.get(name) ?? 0) + 1)));
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'da'));
   }, [convOf]);
   const activeConversation = conversation && conversations.some(([n]) => n === conversation) ? conversation : null;
-  const inConv = useCallback((c: Clip) => !activeConversation || convOf.get(c.id) === activeConversation, [activeConversation, convOf]);
+  const inConv = useCallback((c: Clip) => !activeConversation || !!convOf.get(c.id)?.includes(activeConversation), [activeConversation, convOf]);
 
   const sureSingles = useMemo(() => singles.filter((c) => sureSingleIds.has(c.id) && inConv(c)), [singles, sureSingleIds, inConv]);
   const singleKind = (c: Clip): Single => (sureSingleIds.has(c.id) ? 'sure' : c.status === 'error' || isMemory(c) ? false : 'unsure');
@@ -977,6 +1027,7 @@ export default function App() {
         position={posInEntry + 1}
         count={activeClips.length}
         datePref={datePref}
+        sent={history.get(selected.id)}
         onChange={(patch) => updateClip(selected.id, patch)}
         // Efter næste render, så afspilleren kender den nye trim.
         onPreview={(t, play) => requestAnimationFrame(() => playerApi.current?.seek(selected.id, t, play))}
@@ -1171,7 +1222,7 @@ export default function App() {
           ref={fileInput}
           type="file"
           multiple
-          accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`), '.zip', 'application/zip', '.json'].join(',')}
+          accept={['video/*', ...VIDEO_EXTENSIONS.map((e) => `.${e}`), '.zip', 'application/zip', '.json', '.html', '.htm'].join(',')}
           hidden
           onChange={(e) => {
             if (e.target.files) void addFiles(e.target.files);
