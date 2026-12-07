@@ -241,6 +241,7 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .add-btn { flex-shrink: 0; }
 .conv-select { display: flex; flex-direction: column; gap: 4px; padding: 0 8px; }
 .conv-select select { width: 100%; }
+.conv-top { padding: 0 14px; margin-bottom: 10px; }
 .confirm-alone { margin-top: 8px; }
 .mobile-bar { display: none; }
 .export-preview { padding: 0; overflow: hidden; display: flex; flex-direction: column; }

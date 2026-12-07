@@ -210,6 +210,19 @@ await test('Samtaler fra Snapchats HTML-historik (på tidspunkt), også når his
   assert.ok(await page.locator('.meta').getByText('sendt af mor').isVisible());
 });
 
+await test('Telefon: samtalevalget står øverst, ikke kun i sidepanelet', async (page) => {
+  await load(page, [...parts, alone, alone2, hist.fam, hist.ven], 4);
+  await page.locator('.conv-top').waitFor();
+  assert.ok((await page.locator('.conv-top').boundingBox()).y < 400);
+  await page.locator('.conv-top select').selectOption('ven_1');
+  assert.equal(await page.locator('.conv-top select').inputValue(), 'ven_1');
+}, { ...devices['iPhone 13'] });
+
+await test('Historik uden match giver besked i stedet for ingenting', async (page) => {
+  await load(page, [alone, hist.fam], 1);
+  await page.getByText(/ingen af klippene passer i tid/).waitFor();
+});
+
 await test('Et "tjek"-klip kan bekræftes som enkeltklip', async (page) => {
   await load(page, [...all, broken]);
   const chip = page.locator('.chip', { hasText: 'Tjek' });

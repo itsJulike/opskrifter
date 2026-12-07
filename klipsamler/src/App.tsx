@@ -1049,6 +1049,14 @@ export default function App() {
 
   const notices = (
     <div className="notices">
+      {bursts.length > 0 && clips.length > 0 && !loadingCount && history.size === 0 && (
+        <div className="notice warn" role="status">
+          <span>
+            Snapchat-historikken er indlæst, men ingen af klippene passer i tid med en sendt video, så de kan ikke sorteres efter
+            samtale. Historikken skal være fra samme udtræk som klippene.
+          </span>
+        </div>
+      )}
       {zipStatus && step !== 'import' && (
         <div className="notice" role="status">
           <span>
@@ -1243,7 +1251,7 @@ export default function App() {
           <Sidebar
             heading="Optagelser"
             onAdd={openFiles}
-            conversations={conversations}
+            conversations={isMobile ? [] : conversations}
             conversation={activeConversation}
             onConversation={(c) => setConversation(c)}
             summary={summary}
@@ -1272,6 +1280,20 @@ export default function App() {
           />
           <main className="studio-main">
             {notices}
+            {isMobile && conversations.length > 0 && (
+              // På telefonen står sidepanelet under afspilleren; samtalevalget skal kunne ses med det samme.
+              <label className="conv-select conv-top">
+                <span className="muted small">Samtale</span>
+                <select value={activeConversation ?? ''} onChange={(e) => setConversation(e.target.value || null)}>
+                  <option value="">Alle samtaler ({clips.length})</option>
+                  {conversations.map(([name, n]) => (
+                    <option key={name} value={name}>
+                      {name} ({n})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {isMobile && ask && <AskCard {...ask} />}
             {activeEntry && (
               <Player
