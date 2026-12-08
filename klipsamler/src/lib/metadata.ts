@@ -140,11 +140,15 @@ function seekTo(video: HTMLVideoElement, t: number, timeoutMs = 4000): Promise<b
  * slut (til at finde dele af samme optagelse) med et skjult <video>-element.
  * Afvises hvis browseren ikke kan afkode filen (fx HEVC i nogle browsere).
  */
+const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
 export function probeInBrowser(url: string, timeoutMs = 30000): Promise<BrowserProbe> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.muted = true;
-    video.preload = 'auto';
+    // Kun det nødvendige læses (hoppene henter selv billederne). iOS kan ignorere "metadata" og så
+    // aldrig hoppe, så dér beholdes "auto".
+    video.preload = IOS ? 'auto' : 'metadata';
     video.playsInline = true;
     let done = false;
     const timer = window.setTimeout(() => finish(new Error('Tidsgrænse overskredet ved læsning af video')), timeoutMs);
@@ -169,14 +173,26 @@ export function probeInBrowser(url: string, timeoutMs = 30000): Promise<BrowserP
       const base = { duration, width: video.videoWidth, height: video.videoHeight };
       const times = signatureTimes(duration);
 
-      // Første hop giver også thumbnailen. Svarer Safari ikke (kan ske på iPhone med skjulte
-      // videoer), bruger vi metadata uden billeder i stedet for at vente forgæves.
+      // Hoppene tages fremad i tid (start, lidt inde, slut), så afkoderen ikke skal gå tilbage.
+      // Svarer det første hop ikke (kan ske på iPhone med skjulte videoer), bruger vi metadata
+      // uden billeder i stedet for at vente forgæves.
+      const small = document.createElement('canvas');
+      if (!(await seekTo(video, times.s0))) {
+        finish(null, { ...base, thumb: null });
+        return;
+      }
+      let s0: Uint8Array;
+      try {
+        s0 = grabSignatureFrame(video, small);
+      } catch {
+        finish(null, { ...base, thumb: null });
+        return;
+      }
       if (!(await seekTo(video, times.s1))) {
         finish(null, { ...base, thumb: null });
         return;
       }
       let thumb: string | null = null;
-      const small = document.createElement('canvas');
       let s1: Uint8Array;
       try {
         const scale = Math.min(1, 320 / video.videoWidth);
@@ -191,8 +207,8 @@ export function probeInBrowser(url: string, timeoutMs = 30000): Promise<BrowserP
         return;
       }
 
-      const frames: Partial<Signature> = { s1 };
-      for (const key of ['s0', 'e1', 'e0'] as const) {
+      const frames: Partial<Signature> = { s0, s1 };
+      for (const key of ['e1', 'e0'] as const) {
         if (!(await seekTo(video, times[key]))) {
           finish(null, { ...base, thumb }); // uden signatur: klippet regnes som enkeltklip
           return;

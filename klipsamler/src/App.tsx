@@ -5,14 +5,14 @@ import { clipDate, fmtTime, formatDuration, sameDay, trimmedDuration } from './l
 import { dateFromFilename, looksLikeVideo, probeInBrowser, readMp4Info, VIDEO_EXTENSIONS } from './lib/metadata';
 import { safeName, stampOf, withTitle } from './lib/names';
 import { conversationFor, parseChatHistory, type ChatIndex } from './lib/chat';
-import { buildBursts, matchClips, parseHistoryPage, sameSending, type Burst, type HistoryMatch, type HistoryPage, type TimedClip } from './lib/snaphistory';
+import { buildBursts, matchClips, parseHistoryPage, type Burst, type HistoryMatch, type HistoryPage, type TimedClip } from './lib/snaphistory';
 import { applyEdit, forgetEdits, forgetRemoved, fpOf, linkKeys, loadEdits, rememberRemoved, saveEdits } from './lib/edits';
 import { createZip, extractVideosFromZip, isZip } from './lib/zip';
 import { fingerprint, forgetAll, remember, seenBefore } from './lib/history';
 import { CancelledError, exportVideo, probeWithFFmpeg, setGlobalLogListener, targetSize } from './lib/engine';
 import { keepScreenOn } from './lib/wakelock';
 import { native, nativeExport, pathOf, type UpdateState } from './lib/native';
-import { arrangeByRecording, continuityScore, findLinks, isMemory, isSurelyAlone } from './lib/continuity';
+import { arrangeByRecording, continuityScore, findLinks, isMemory, surelyAloneIds } from './lib/continuity';
 import { Player, type PlayerApi } from './components/Player';
 import { Inspector } from './components/Inspector';
 import { AskCard, Sidebar, type Entry, type Filter, type Pick, type SidebarItem } from './components/Sidebar';
@@ -71,6 +71,9 @@ interface FileGroup {
 type Single = 'sure' | 'unsure' | false;
 
 /** Kør async-opgaver med begrænset samtidighed (for ikke at åbne 100 video-dekodere på én gang). */
+/** Klip, der læses ad gangen. Pc-appen har ingen faneblade at dele med og kan tage flere. */
+const PROBE_WORKERS = native ? Math.max(3, Math.min(8, navigator.hardwareConcurrency || 4)) : 3;
+
 async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
   const queue = [...items];
   await Promise.all(
@@ -272,7 +275,7 @@ export default function App() {
     (list: Clip[]) => {
       const timeOf = (c: Clip) => clipDate(c, datePref).ms;
       const hist = historyFor(list, burstsRef.current);
-      return arrangeByRecording(sortChronologically(list), findLinks(list, timeOf, (a, b) => sameSending(hist, a, b)), timeOf);
+      return arrangeByRecording(sortChronologically(list), findLinks(list, timeOf, (id) => hist.get(id)?.burst?.id ?? null), timeOf);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [datePref],
@@ -428,7 +431,22 @@ export default function App() {
       setStep('review');
 
       // Trin 2: varighed, opløsning og thumbnail (browser først, ellers FFmpeg).
-      await pool(newClips, 3, async (clip) => {
+      // Resultaterne samles og lægges ind et par gange i sekundet: med tusindvis af klip koster det
+      // mere at gentegne listen for hvert enkelt klip end at læse klippet.
+      const pending = new Map<string, Partial<Clip>>();
+      let flushTimer = 0;
+      const flush = () => {
+        flushTimer = 0;
+        if (!pending.size) return;
+        const batch = new Map(pending);
+        pending.clear();
+        setClips((cs) => cs.map((c) => (batch.has(c.id) ? { ...c, ...batch.get(c.id) } : c)));
+      };
+      const updateClip = (id: string, patch: Partial<Clip>) => {
+        pending.set(id, { ...pending.get(id), ...patch });
+        if (!flushTimer) flushTimer = window.setTimeout(flush, newClips.length > 50 ? 400 : 0);
+      };
+      await pool(newClips, PROBE_WORKERS, async (clip) => {
         try {
           const info = await probeInBrowser(clip.url);
           updateClip(clip.id, { ...info, status: 'ready' });
@@ -457,11 +475,13 @@ export default function App() {
           }
         }
       });
+      window.clearTimeout(flushTimer);
+      flush();
       // Nu kendes billederne fra start og slut: saml dele af samme optagelse i rigtig rækkefølge.
       // Valget om enkeltklip bevares: det gælder også for de nye klip.
       setClips((cs) => arrange(cs));
     },
-    [sortChronologically, updateClip, arrange],
+    [sortChronologically, arrange],
   );
 
   const removeClip = (id: string) => {
@@ -524,7 +544,7 @@ export default function App() {
   const thresholdMs = thresholdMin * 60 * 1000;
   const history = useMemo(() => historyFor(clips, bursts), [clips, bursts]);
   const links = useMemo(
-    () => findLinks(clips, (c) => clipDate(c, datePref).ms, (a, b) => sameSending(history, a, b)),
+    () => findLinks(clips, (c) => clipDate(c, datePref).ms, (id) => history.get(id)?.burst?.id ?? null),
     [clips, history],
   );
   const isLinked = useCallback(
@@ -567,12 +587,11 @@ export default function App() {
   // skilt klippet fra med "Fortsætter det forrige klip", regnes det også som sikkert.
   const sureSingleIds = useMemo(() => {
     const timeOf = (c: Clip) => clipDate(c, datePref).ms;
-    const manual = (id: string) => [...breaks].some((k) => k.split('|').includes(id));
-    return new Set(
-      singles
-        .filter((c) => !isMemory(c) && (confirmedAlone.has(c.id) || manual(c.id) || sentAlone(history.get(c.id)) || isSurelyAlone(c, clips, timeOf)))
-        .map((c) => c.id),
-    );
+    const manualIds = new Set([...breaks].flatMap((k) => k.split('|')));
+    const rest = singles.filter((c) => !isMemory(c) && !confirmedAlone.has(c.id) && !manualIds.has(c.id) && !sentAlone(history.get(c.id)));
+    const restIds = new Set(rest.map((c) => c.id));
+    const byPicture = surelyAloneIds(rest, clips, timeOf);
+    return new Set(singles.filter((c) => !isMemory(c) && (!restIds.has(c.id) || byPicture.has(c.id))).map((c) => c.id));
   }, [singles, clips, breaks, confirmedAlone, history]);
   // ---------- Samtaler (fra chat_history.json) ----------
   const convOf = useMemo(() => {

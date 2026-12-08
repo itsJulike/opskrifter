@@ -83,7 +83,7 @@ describe('findLinks med historik', () => {
     const b = clip({ id: 'b', t: 8_000, sig: sig(200, 200) });
     const c = clip({ id: 'c', t: 30_000, sig: sig(50, 50) }); // 22 sek efter b, men samme afsendelse
     const send: Record<string, number> = { a: 1, b: 2, c: 2 };
-    const links = findLinks([a, b, c], timeOf, (x, y) => send[x] === send[y]);
+    const links = findLinks([a, b, c], timeOf, (x) => String(send[x]));
     expect([...links]).toEqual([['b', 'c']]);
     expect([...findLinks([a, b, c], timeOf)]).toEqual([['a', 'b']]);
   });

@@ -105,8 +105,8 @@ export const TIME_LINK_MS = 15_000;
 export function findLinks(
   clips: Clip[],
   timeOf: (c: Clip) => number,
-  /** Fra Snapchats historik: true = samme afsendelse, false = hver sin, null = ukendt. */
-  sameSending?: (a: string, b: string) => boolean | null,
+  /** Fra Snapchats historik: hvilken afsendelse klippet hører til (null = ukendt). */
+  sendingOf?: (id: string) => string | null,
 ): Map<string, string> {
   const next = new Map<string, string>();
   const prev = new Map<string, string>();
@@ -172,17 +172,20 @@ export function findLinks(
     const a = timed[i - 1];
     const b = timed[i];
     // Historikken vinder over tidsreglen: sendt hver for sig er to optagelser, også med få sekunder imellem.
-    if (timeOf(b) - timeOf(a) > TIME_LINK_MS || sameSending?.(a.id, b.id) === false) continue;
+    const sa = sendingOf?.(a.id);
+    const sb = sendingOf?.(b.id);
+    if (timeOf(b) - timeOf(a) > TIME_LINK_MS || (sa && sb && sa !== sb)) continue;
     join(a.id, b.id);
   }
   // Klip fra samme afsendelse er dele af samme optagelse, også når der er længere imellem.
-  if (sameSending) {
-    for (let i = 0; i < timed.length; i++) {
-      for (let j = i + 1; j < timed.length; j++) {
-        if (sameSending(timed[i].id, timed[j].id) !== true) continue;
-        join(timed[i].id, timed[j].id);
-        break;
-      }
+  if (sendingOf) {
+    const last = new Map<string, string>();
+    for (const c of timed) {
+      const s = sendingOf(c.id);
+      if (!s) continue;
+      const before = last.get(s);
+      if (before) join(before, c.id);
+      last.set(s, c.id);
     }
   }
   return next;
@@ -221,6 +224,32 @@ export const SURE_WINDOW_MS = 60_000;
  * grænsen på 0,95). Ved det mindste tvivlstilfælde er svaret nej.
  */
 export function isSurelyAlone(clip: Clip, clips: Clip[], timeOf: (c: Clip) => number): boolean {
+  return surelyAloneIn(clip, clips, timeOf);
+}
+
+/** Som isSurelyAlone for mange klip på én gang: kun naboer inden for et minut sammenlignes. */
+export function surelyAloneIds(candidates: Clip[], clips: Clip[], timeOf: (c: Clip) => number): Set<string> {
+  const sorted = [...clips].sort((a, b) => timeOf(a) - timeOf(b));
+  const times = sorted.map(timeOf);
+  const out = new Set<string>();
+  for (const c of candidates) {
+    if (!c.sig) continue;
+    const t = timeOf(c);
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < t - SURE_WINDOW_MS) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = lo;
+    while (end < times.length && times[end] <= t + SURE_WINDOW_MS) end++;
+    if (surelyAloneIn(c, sorted.slice(lo, end), timeOf)) out.add(c.id);
+  }
+  return out;
+}
+
+function surelyAloneIn(clip: Clip, clips: Clip[], timeOf: (c: Clip) => number): boolean {
   if (!clip.sig) return false;
   const t = timeOf(clip);
   for (const o of clips) {
