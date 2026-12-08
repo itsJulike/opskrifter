@@ -11,7 +11,9 @@ videobehandlingen klares af FFmpeg.wasm (FFmpeg kompileret til WebAssembly).
 **Mange klip? Brug pc-appen.** Den samme app findes også til Windows (se
 [Klipsamler til Windows](#klipsamler-til-windows)). Den bruger den rigtige FFmpeg med alle processorens
 kerner og evt. grafikkortet. Utrimmede optagelser sættes sammen uden genkodning, og videoerne gemmes
-direkte i en mappe. Webappen er stadig god til et par klip på telefonen.
+direkte i en mappe. Starter et klips billede lidt efter lyden (det sker tit med klip fra telefon og
+Snapchat), skæres den stille stump fra, så videoen ikke begynder med sort billede på fx iPhone.
+Webappen er stadig god til et par klip på telefonen.
 
 ## Funktioner
 

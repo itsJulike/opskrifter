@@ -111,6 +111,45 @@ async function probe(file, signal) {
   return parseProbe(log);
 }
 
+/**
+ * Hvor mange sekunder videosporet starter efter lydsporet. Telefoner (og Snapchat) gemmer ofte
+ * klip, hvor lyden begynder før det første billede; afspillere som iPhone viser så sort billede,
+ * indtil videoen går i gang. Måles på de første afkodede billeder/lydstykker med de rigtige
+ * tidsstempler (-copyts).
+ */
+function parseLead(log) {
+  let v = null;
+  let a = null;
+  for (const l of log) {
+    const m = l.match(/pts_time:\s*(-?[\d.]+)/);
+    if (!m) continue;
+    if (/ashowinfo/.test(l)) a ??= +m[1];
+    else if (/showinfo/.test(l)) v ??= +m[1];
+  }
+  if (v == null || a == null) return 0;
+  const lead = v - Math.min(v, a);
+  return lead > 0.03 ? Math.round(lead * 1000) / 1000 : 0;
+}
+
+async function videoLead(file, signal) {
+  const { log } = await run(
+    ['-hide_banner', '-nostdin', '-copyts', '-i', file,
+      '-map', '0:v:0', '-frames:v', '1', '-vf', 'showinfo', '-f', 'null', '-',
+      '-map', '0:a:0', '-frames:a', '1', '-af', 'ashowinfo', '-f', 'null', '-'],
+    { signal },
+  );
+  return parseLead(log);
+}
+
+/**
+ * Pakker et klip om uden genkodning, så video og lyd begynder samtidig: lyden før det første
+ * billede skæres fra, og begge spor rykkes til 0.
+ */
+function alignArgs(file, lead, hasAudio) {
+  if (!lead || !hasAudio) return ['-i', file, '-map', '0:v:0', ...(hasAudio ? ['-map', '0:a:0'] : [])];
+  return ['-itsoffset', String(-lead), '-i', file, '-ss', String(lead), '-i', file, '-map', '0:v:0', '-map', '1:a:0'];
+}
+
 /** Et lille billede til listen (som data-URL). */
 async function thumbnail(file, at) {
   const { code, out } = await run(
@@ -157,14 +196,15 @@ async function joinCopy(files, out, { signal, onRatio }) {
   const infos = [];
   for (const f of files) infos.push(await probe(f.path, signal));
   if (infos.some((i) => !i.hasVideo) || new Set(infos.map((i) => i.signature)).size !== 1) return false;
+  const leads = [];
+  for (let i = 0; i < files.length; i++) leads.push(infos[i].hasAudio ? await videoLead(files[i].path, signal) : 0);
   const dir = await tmpDir();
   try {
     // Pak hver del om, så video- og lydspor står i samme rækkefølge og med samme tidsskala.
     const parts = [];
     for (let i = 0; i < files.length; i++) {
       const p = path.join(dir, `del_${String(i).padStart(4, '0')}.mp4`);
-      const args = ['-hide_banner', '-nostdin', '-y', '-i', files[i].path, '-map', '0:v:0'];
-      if (infos[i].hasAudio) args.push('-map', '0:a:0');
+      const args = ['-hide_banner', '-nostdin', '-y', ...alignArgs(files[i].path, leads[i], infos[i].hasAudio)];
       args.push('-c', 'copy', '-video_track_timescale', '90000', '-map_metadata', '-1', p);
       const { code } = await run(args, { signal });
       if (code !== 0) return false;
@@ -175,8 +215,9 @@ async function joinCopy(files, out, { signal, onRatio }) {
     await fsp.writeFile(list, parts.map((p) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
     const { code } = await run(['-hide_banner', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', out], { signal });
     if (code !== 0) return false;
+    await alignResult(out, signal);
     // Kontrol: den færdige fil skal være lige så lang som delene tilsammen.
-    const expected = infos.reduce((a, i) => a + (i.duration ?? 0), 0);
+    const expected = infos.reduce((a, i, k) => a + (i.duration ?? 0) - leads[k], 0);
     const got = (await probe(out, signal)).duration ?? 0;
     if (Math.abs(got - expected) > 0.3 + 0.1 * files.length) {
       await fsp.rm(out, { force: true });
@@ -187,6 +228,24 @@ async function joinCopy(files, out, { signal, onRatio }) {
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
   }
+}
+
+/** Ét klip, hvor videoen starter for sent: pakkes om uden genkodning med sporene rettet ind. */
+async function copyAligned(file, out, lead, signal) {
+  const { code } = await run(
+    ['-hide_banner', '-nostdin', '-y', ...alignArgs(file, lead, true), '-c', 'copy', '-movflags', '+faststart', out],
+    { signal },
+  );
+  if (code !== 0) await fsp.rm(out, { force: true });
+  return code === 0;
+}
+
+/** Efter sammensætning: rykker sporene på plads, hvis videoen alligevel endte med at starte efter lyden. */
+async function alignResult(out, signal) {
+  const lead = await videoLead(out, signal);
+  if (!lead) return;
+  const tmp = out.replace(/(\.\w+)$/, '.ret$1');
+  if (await copyAligned(out, tmp, lead, signal)) await fsp.rename(tmp, out);
 }
 
 function filters(w, h, s) {
@@ -216,7 +275,9 @@ async function encodeJoin(files, out, { w, h, settings, hw, signal, onRatio, onM
       const info = await probe(f.path, signal);
       if (!info.hasVideo) throw new Error(`"${path.basename(f.path)}" har intet læsbart videospor.`);
       const full = f.duration ?? info.duration ?? 0;
-      const start = Math.max(0, f.trimStart);
+      // Starter videoen efter lyden, begynder klippet ved det første billede (ellers sort start).
+      const lead = info.hasAudio ? await videoLead(f.path, signal) : 0;
+      const start = Math.max(0, f.trimStart, lead);
       const end = Math.min(f.trimEnd ?? full, full || Infinity);
       const dur = Math.max(0.05, end - start);
       const seg = path.join(dir, `seg_${String(i).padStart(4, '0')}.mp4`);
@@ -254,6 +315,7 @@ async function encodeJoin(files, out, { w, h, settings, hw, signal, onRatio, onM
     await fsp.writeFile(list, parts.map((p) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
     const { code, log } = await run(['-hide_banner', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', out], { signal });
     if (code !== 0) throw new Error(`Sammensætningen fejlede (kode ${code}).\n\n${log.slice(-6).join('\n')}`);
+    await alignResult(out, signal);
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
   }
@@ -287,8 +349,13 @@ async function exportGroups(job, { signal, onProgress }) {
       const ext = path.extname(g.files[0].path).toLowerCase() || '.mp4';
       out = path.join(job.outDir, uniqueName(job.outDir, g.name, ext, used));
       report(0, 'kopierer');
-      await fsp.copyFile(g.files[0].path, out);
-      counts.copied++;
+      const info = await probe(g.files[0].path, signal);
+      const lead = info.hasVideo && info.hasAudio ? await videoLead(g.files[0].path, signal) : 0;
+      if (lead && (await copyAligned(g.files[0].path, out, lead, signal))) counts.joined++;
+      else {
+        await fsp.copyFile(g.files[0].path, out);
+        counts.copied++;
+      }
     } else {
       out = path.join(job.outDir, uniqueName(job.outDir, g.name, '.mp4', used));
       let ok = false;
@@ -318,4 +385,4 @@ async function exportGroups(job, { signal, onProgress }) {
   return { files: results, counts };
 }
 
-module.exports = { probe, thumbnail, detectHardware, exportGroups, joinCopy, parseProbe, streamKey, CancelledError };
+module.exports = { probe, videoLead, parseLead, thumbnail, detectHardware, exportGroups, joinCopy, parseProbe, streamKey, CancelledError };

@@ -11,7 +11,7 @@
     "test:e2e": "node e2e/smoke.mjs && node e2e/regressions.mjs",
     "desktop": "vite build && electron .",
     "dist:win": "vite build && electron-builder --win --publish never",
-    "test:desktop": "node e2e/desktop.mjs"
+    "test:desktop": "node e2e/align.mjs && node e2e/desktop.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
