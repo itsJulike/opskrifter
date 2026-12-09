@@ -198,6 +198,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const playerApi = useRef<PlayerApi | null>(null);
+  const removedIds = useRef(new Set<string>());
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
 
@@ -447,6 +448,8 @@ export default function App() {
         if (!flushTimer) flushTimer = window.setTimeout(flush, newClips.length > 50 ? 400 : 0);
       };
       await pool(newClips, PROBE_WORKERS, async (clip) => {
+        // Fjernet imens (fx "Fjern dem" for klip, der er importeret før): spring over.
+        if (removedIds.current.has(clip.id)) return;
         try {
           const info = await probeInBrowser(clip.url);
           updateClip(clip.id, { ...info, status: 'ready' });
@@ -510,7 +513,10 @@ export default function App() {
 
   const removeSeen = () => {
     setClips((cs) => {
+      // Er alle klip set før, beholdes de: ellers ender man tomhændet tilbage ved importen.
+      if (!cs.some((c) => !c.seenBefore)) return cs;
       cs.filter((c) => c.seenBefore).forEach((c) => {
+        removedIds.current.add(c.id);
         URL.revokeObjectURL(c.url);
         if (c.thumb?.startsWith('blob:')) URL.revokeObjectURL(c.thumb);
       });
@@ -1136,14 +1142,24 @@ export default function App() {
       {seenNotice > 0 && clips.some((c) => c.seenBefore) && (
         <div className="notice info">
           <span>
-            <strong>{seenNotice}</strong> klip er importeret før. Vil du kun beholde de nye?
+            {clips.every((c) => c.seenBefore) ? (
+              <>
+                {clips.length === 1 ? 'Klippet' : <>Alle <strong>{clips.length}</strong> klip</>} er importeret før – der er ingen nye.
+              </>
+            ) : (
+              <>
+                <strong>{seenNotice}</strong> klip er importeret før. Vil du kun beholde de nye?
+              </>
+            )}
           </span>
           <span className="btn-row">
-            <button className="btn primary small" onClick={removeSeen}>
-              Fjern dem
-            </button>
+            {clips.some((c) => !c.seenBefore) && (
+              <button className="btn primary small" onClick={removeSeen}>
+                Fjern dem
+              </button>
+            )}
             <button className="text-btn" onClick={() => setSeenNotice(0)}>
-              Behold
+              {clips.some((c) => !c.seenBefore) ? 'Behold' : 'OK'}
             </button>
           </span>
         </div>

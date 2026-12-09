@@ -285,6 +285,23 @@ await test('Telefon: bundbjælke og trykflader på mindst 44 px', async (page) =
   assert.deepEqual(small, []);
 }, { ...devices['iPhone 13'], one: true });
 
+await test('"Fjern dem" fjerner kun klip, der er importeret før – og aldrig dem alle', async (page) => {
+  await load(page, parts);
+  await page.reload();
+  // Kun de samme klip igen: intet at fjerne, og man bliver på gennemse-trinnet.
+  await load(page, parts);
+  await page.getByText(/Alle 2 klip er importeret før/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Fjern dem' }).count(), 0);
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
+  await page.reload();
+  // Gamle og nye blandet: de gamle fjernes, de nye bliver.
+  await page.setInputFiles('input[type=file]', [...parts, alone]);
+  await page.getByRole('button', { name: 'Fjern dem' }).click();
+  await page.waitForFunction(() => window.klipsamler?.clips.length === 1 && window.klipsamler.clips[0].status !== 'loading', null, { timeout: 60000 });
+  assert.equal((await clipsOf(page))[0].name, 'alene.mp4');
+  assert.ok(await page.getByRole('button', { name: 'Vælg alle viste' }).isVisible(), 'stadig på gennemse-trinnet');
+});
+
 await browser.close();
 process.kill(-server.pid);
 console.log(failures ? `${failures} fejlede` : 'Alle regressionstests bestået');
