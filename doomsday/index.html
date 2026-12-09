@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klar til Doomsday</title>
+<meta name="claude:search" content="En tjekliste over de Marvel-film og -serier, der er værd at se før Avengers: Doomsday, med fokus på alt efter Endgame. Man krydser titler af, og en måler viser hvor tæt man er på at være klar, hvor mange timer der mangler, og hvor mange dage der er tilbage. Mørkegrøn og stålgrå, som en watchlist eller et filmmaraton-skema.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: en ven der har styr på Marvel – kort, klar, lidt drama.
+   IDEA: Dooms stålmaske og grønne kappe; listen er et missionsark før premieren.
+   PICTURE: den store klar-måler (ring) + nedtælling øverst, derefter selve listen.
+   COLOUR and TYPE: kappegrøn dominant, stålgrå støtte, lysende grøn accent; Oswald + Inter.
+   LAYOUT: grønt bånd med måler, så sektioner Essentielt / Anbefalet / Genopfrisk / Kan springes over. */
+:root{color-scheme:light dark;
+--bg:light-dark(#eef1ee,#0a120e);--ink:light-dark(#122019,#e6ece8);--mut:light-dark(#4f5f56,#9db0a5);
+--card:light-dark(#ffffff,#121d17);--line:light-dark(#d3dbd5,#22332a);
+--cape:#14432c;--cape2:#0d2f1f;--steel:#c9d0cc;--acc:light-dark(#1f8a4c,#7ee08f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1000px;margin:0 auto}
+h1,h2{font-family:Oswald,Impact,sans-serif;font-weight:600;line-height:1.05;text-wrap:balance;margin:0}
+header{background:radial-gradient(120% 140% at 85% 0%,#1f5e3e 0%,var(--cape) 45%,var(--cape2) 100%);color:#eef3ef}
+.top{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:32px;align-items:center}
+h1{font-size:clamp(34px,5.5vw,52px)}
+.lead{color:#c3d3c9;max-width:58ch;margin:12px 0 22px}
+.stats{display:flex;flex-wrap:wrap;gap:12px}
+.stat{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:10px 14px;min-width:120px}
+.stat b{display:block;font:600 26px/1.1 Oswald,sans-serif;white-space:nowrap}
+.stat span{font-size:13px;color:#b9cbbf}
+.ring{position:relative;width:100%;max-width:260px;aspect-ratio:1;margin:0 auto}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring .c{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+.ring .c b{font:600 clamp(40px,7vw,56px)/1 Oswald,sans-serif}
+.ring .c span{font-size:14px;color:#c3d3c9;max-width:150px}
+#arc{transition:stroke-dashoffset .6s ease}
+.ready{margin-top:18px;padding:12px 16px;border-radius:12px;background:#7ee08f;color:#0b2416;font-weight:600;display:none}
+.ready.on{display:block}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.chip{font:500 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--cape);color:#fff;border-color:var(--cape)}
+.chip:focus-visible,.it input:focus-visible+.box{outline:3px solid var(--acc);outline-offset:2px}
+.reset{margin-left:auto;background:none;border:0;color:var(--mut);text-decoration:underline;cursor:pointer;min-height:44px;font:inherit;font-size:14px}
+section{margin-top:34px}
+.sh{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--ink);padding-bottom:8px}
+h2{font-size:30px}
+.sh small{color:var(--mut);font-size:14px}
+.sd{color:var(--mut);margin:10px 0 6px;max-width:70ch}
+ul{list-style:none;margin:0;padding:0}
+.it{border-bottom:1px solid var(--line)}
+.it label{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:14px;padding:16px 4px;cursor:pointer;align-items:start}
+.it input{position:absolute;opacity:0;width:1px;height:1px}
+.box{width:28px;height:28px;border-radius:8px;border:2px solid var(--mut);display:grid;place-items:center;margin-top:2px;background:var(--card)}
+.box svg{width:18px;height:18px;opacity:0;stroke:#fff}
+.it input:checked+.box{background:var(--acc);border-color:var(--acc)}
+.it input:checked+.box svg{opacity:1}
+:root:not([data-theme=light]) .it input:checked+.box svg{stroke:light-dark(#fff,#0b2416)}
+.t{font-weight:600;font-size:17px}
+.t em{font-style:normal;font-weight:400;color:var(--mut);font-size:14px;margin-left:6px;white-space:nowrap}
+.w{color:var(--mut);font-size:15px;margin-top:3px}
+.tag{display:inline-block;font-size:13px;font-weight:600;color:var(--acc);margin-right:6px}
+.rt{font-size:14px;color:var(--mut);white-space:nowrap;text-align:right;padding-top:3px}
+.it.done .t{text-decoration:line-through;text-decoration-color:var(--acc);text-decoration-thickness:2px}
+.it.done .w{opacity:.7}
+.hide-done .it.done{display:none}
+.empty{color:var(--mut);padding:14px 4px;display:none}
+details{margin-top:34px;border-top:2px solid var(--ink);padding-top:10px}
+summary{font:600 22px Oswald,sans-serif;cursor:pointer;min-height:44px;display:flex;align-items:center}
+.skip{columns:2 260px;gap:28px;margin-top:8px}
+.skip li{break-inside:avoid;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.skip li span{color:var(--mut)}
+footer{color:var(--mut);font-size:14px}
+@media(max-width:600px){.top{grid-template-columns:1fr}.ring{max-width:200px;order:-1}.it label{grid-template-columns:28px minmax(0,1fr)}.rt{grid-column:2;text-align:left;padding:0}}
+@media(prefers-reduced-motion:reduce){#arc{transition:none}}
+</style>
+</head>
+<body>
+<script id="state" type="application/json">{"t":0,"done":[]}</script>
+<header class="band">
+ <div class="wrap top">
+  <div>
+   <h1>Klar til Avengers: Doomsday</h1>
+   <p class="lead">Alt efter Endgame, sorteret efter hvor meget det betyder for Doomsday. Kryds af, når du har set noget. Du er klar, når alt under <b>Essentielt</b> er krydset af.</p>
+   <div class="stats">
+    <div class="stat"><b id="sDays">–</b><span>til du ser den d. 22/12</span></div>
+    <div class="stat"><b id="sHours">–</b><span>essentielt tilbage</span></div>
+    <div class="stat"><b id="sPace">–</b><span>pr. dag for at nå det</span></div>
+   </div>
+   <div class="ready" id="ready">Du er klar til Doomsday. Alt herfra er bonus.</div>
+  </div>
+  <div class="ring" aria-live="polite">
+   <svg viewBox="0 0 120 120" aria-hidden="true">
+    <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="12"/>
+    <circle id="arc" cx="60" cy="60" r="52" fill="none" stroke="#7ee08f" stroke-width="12" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
+   </svg>
+   <div class="c"><b id="pct">0/0</b><span>essentielle titler set</span></div>
+  </div>
+ </div>
+</header>
+
+<main class="band">
+ <div class="wrap">
+  <div class="bar" role="group" aria-label="Vis">
+   <button class="chip" id="fAll" aria-pressed="true">Vis alt</button>
+   <button class="chip" id="fTodo" aria-pressed="false">Kun det jeg mangler</button>
+   <button class="reset" id="reset">Nulstil</button>
+  </div>
+  <div id="lists"></div>
+
+  <details>
+   <summary>Kan springes over (post-Endgame, men ikke vigtigt for Doomsday)</summary>
+   <ul class="skip" id="skip"></ul>
+  </details>
+ </div>
+</main>
+
+<footer class="band">
+ <div class="wrap">
+  <p>Doomsday har premiere 18. december 2026. Listen bygger på Disney+'s officielle "Countdown to Avengers: Doomsday"-samling (bl.a. Loki, Wakanda Forever, Brave New World, X-Men og X2) og den bekræftede rolleliste. Spilletider er cirka. Rækkefølgen inden for hver sektion er udgivelsesrækkefølge, som også er en fin seerækkefølge.</p>
+  <p id="saveNote">Dine afkrydsninger gemmes i denne browser.</p>
+ </div>
+</footer>
+
+<script>
+{
+const SRC = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+const SECTIONS = [
+ {id:'ess', name:'Essentielt', desc:'Det her er kernen. Multiverset, de nye Avengers og Doom selv sættes op her.', items:[
+  ['loki1','Loki – sæson 1',2021,300,'Officiel','TVA, den hellige tidslinje og He Who Remains. Her starter multiverset.'],
+  ['loki2','Loki – sæson 2',2023,300,'Officiel','Loki ender som tidslinjernes vogter. Disney+ kalder Loki den vigtigste serie at se.'],
+  ['nwh','Spider-Man: No Way Home',2021,148,'','Multiverset revner, og skurke og helte fra andre universer krydser over.'],
+  ['mom','Doctor Strange in the Multiverse of Madness',2022,126,'','Incursions (universer der kolliderer) og Illuminati med Patrick Stewarts Professor X.'],
+  ['wf','Black Panther: Wakanda Forever',2022,161,'Officiel','Shuri bliver Black Panther, og Namor og Talokan introduceres. Begge er med i Doomsday.'],
+  ['dw','Deadpool & Wolverine',2024,128,'','Fox-universet møder MCU via TVA og the Void. Gambit (Channing Tatum) er tilbage i Doomsday.'],
+  ['bnw','Captain America: Brave New World',2025,118,'Officiel','Sam Wilson som Captain America og spørgsmålet om at samle Avengers igen.'],
+  ['tb','Thunderbolts*',2025,127,'','Yelena, Bucky, Sentry og co. bliver “The New Avengers”. Se slutscenen!'],
+  ['ff','The Fantastic Four: First Steps',2025,115,'','Familien fra Earth-828 og Galactus. Mid-credit-scenen er direkte opsætning til Doom.']
+ ]},
+ {id:'rec', name:'Anbefalet', desc:'Giver baggrund for figurer der er med i Doomsday. Godt at have set, men du kan følge med uden.', items:[
+  ['fws','The Falcon and the Winter Soldier',2021,300,'','Hvordan Sam tager skjoldet, og hvor Bucky står efter Endgame.'],
+  ['bw','Black Widow',2021,134,'','Introducerer Yelena og Red Guardian, som bærer Thunderbolts*.'],
+  ['sc','Shang-Chi and the Legend of the Ten Rings',2021,132,'','Simu Liu er med i Doomsday. Slutscenen antyder mere om ringene.'],
+  ['lt','Thor: Love and Thunder',2022,119,'','Hvor Thor er nu, og hvorfor han har en datter (Love) med.'],
+  ['qm','Ant-Man and the Wasp: Quantumania',2023,125,'','Scott Lang, Kvanteriget og flere varianter. Paul Rudd er tilbage.'],
+  ['mv','The Marvels',2023,105,'','Slutscenen viser Beast (Kelsey Grammer) og X-Men, og han er med i Doomsday.'],
+  ['bnd','Spider-Man: Brand New Day',2026,0,'Nyeste','Seneste MCU-film før Doomsday. Spider-Man er ikke bekræftet i Doomsday, så se den hvis du vil være helt opdateret.']
+ ]},
+ {id:'old', name:'Genopfrisk (før Endgame)', desc:'Ikke post-Endgame, men på Disney+\'s officielle liste fordi de gamle X-Men vender tilbage, og fordi Infinity War og Endgame er grundlaget.', items:[
+  ['xm','X-Men',2000,104,'Officiel','Patrick Stewart, Ian McKellen, James Marsden, Alan Cumming og Rebecca Romijn er alle med i Doomsday.'],
+  ['x2','X2: X-Men United',2003,134,'Officiel','Nightcrawler (Alan Cumming) og samme X-Men-hold. Kan springes over hvis tiden er knap.'],
+  ['iw','Avengers: Infinity War',2018,149,'Officiel','Sidste gang det hele samledes. God at have frisk i hukommelsen.'],
+  ['eg','Avengers: Endgame',2019,181,'','Hvor alle slap. Især relevant nu hvor Chris Evans og Robert Downey Jr. er tilbage.']
+ ]}
+];
+const SKIP = [
+ ['Spider-Man: Far From Home','2019'],['WandaVision','2021, Wanda er ikke bekræftet'],['What If...? (3 sæsoner)','2021–24, sjov multivers-bonus'],
+ ['Eternals','2021'],['Hawkeye','2021'],['Moon Knight','2022'],['Ms. Marvel','2022, slutningen afslører at Kamala er mutant'],
+ ['She-Hulk','2022'],['Werewolf by Night','2022'],['The Guardians of the Galaxy Holiday Special','2022'],
+ ['Guardians of the Galaxy Vol. 3','2023'],['Secret Invasion','2023'],['Echo','2024'],['Agatha All Along','2024'],
+ ['Daredevil: Born Again (sæson 1–2)','2025–26'],['Your Friendly Neighborhood Spider-Man','2025'],['Ironheart','2025'],
+ ['Marvel Zombies','2025'],['Wonder Man','2026']
+];
+const KEY='doomsday-prep-v1';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let st={t:0,done:[]};
+try{st=JSON.parse(document.getElementById('state').textContent)||st}catch(e){}
+try{const l=JSON.parse(localStorage.getItem(KEY)||'null');if(l&&l.t>st.t)st=l}catch(e){}
+let done=new Set(st.done);
+const hrs=m=>{const h=Math.floor(m/60),r=m%60;return h?(r?h+' t '+r+' m':h+' t'):r+' m'};
+const check='<svg viewBox="0 0 24 24" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+document.getElementById('lists').innerHTML=SECTIONS.map(s=>`<section id="${s.id}">
+ <div class="sh"><h2>${s.name}</h2><small id="c-${s.id}"></small></div>
+ <p class="sd">${esc(s.desc)}</p>
+ <ul>${s.items.map(([id,t,y,m,tag,w])=>`<li class="it" data-id="${id}"><label>
+  <input type="checkbox" id="cb-${id}"><span class="box">${check}</span>
+  <span><span class="t">${esc(t)}<em>${y}</em></span><div class="w">${tag?`<span class="tag">${esc(tag)}</span>`:''}${esc(w)}</div></span>
+  <span class="rt">${m?'ca. '+hrs(m):'–'}</span></label></li>`).join('')}</ul>
+ <p class="empty" id="e-${s.id}">Alt set her.</p></section>`).join('');
+document.getElementById('skip').innerHTML=SKIP.map(([t,n])=>`<li>${esc(t)} <span>· ${esc(n)}</span></li>`).join('');
+
+const ESS=SECTIONS[0].items;
+function days(){const now=new Date();const a=new Date(now.getFullYear(),now.getMonth(),now.getDate());const b=new Date(2026,11,22);return Math.round((b-a)/864e5)}
+function render(){
+ for(const s of SECTIONS){let n=0;for(const it of s.items){const on=done.has(it[0]);n+=on;document.getElementById('cb-'+it[0]).checked=on;document.querySelector(`.it[data-id="${it[0]}"]`).classList.toggle('done',on)}
+  document.getElementById('c-'+s.id).textContent=n+' af '+s.items.length+' set';
+  document.getElementById('e-'+s.id).style.display=(document.body.classList.contains('hide-done')&&n===s.items.length)?'block':'none'}
+ const seen=ESS.filter(i=>done.has(i[0])).length,left=ESS.filter(i=>!done.has(i[0])).reduce((a,i)=>a+i[3],0);
+ document.getElementById('pct').textContent=seen+'/'+ESS.length;
+ document.getElementById('arc').style.strokeDashoffset=326.7*(1-seen/ESS.length);
+ const d=days();
+ document.getElementById('sDays').textContent=d>1?d+' dage':d===1?'1 dag':d===0?'I dag!':'Set';
+ document.getElementById('sHours').textContent=left?hrs(left):'0 t';
+ document.getElementById('sPace').textContent=!left?'Færdig':d>0?hrs(Math.ceil(left/d)):'–';
+ document.getElementById('ready').classList.toggle('on',seen===ESS.length);
+}
+let timer=null,art=null;
+function save(){
+ st={t:Date.now(),done:[...done]};
+ try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}
+ if(!art)return;
+ clearTimeout(timer);
+ timer=setTimeout(()=>{
+  const json=JSON.stringify(st).replace(/</g,'\\u003c');
+  const html=SRC.replace(/(<script id="state" type="application\/json">)[\s\S]*?(<\/script>)/,(m,a,b)=>a+json+b);
+  art.publish(html).catch(()=>{});
+ },2500);
+}
+document.getElementById('lists').addEventListener('change',e=>{
+ const li=e.target.closest('.it');if(!li)return;
+ e.target.checked?done.add(li.dataset.id):done.delete(li.dataset.id);render();save();
+});
+const fAll=document.getElementById('fAll'),fTodo=document.getElementById('fTodo');
+function filt(h){document.body.classList.toggle('hide-done',h);fAll.setAttribute('aria-pressed',!h);fTodo.setAttribute('aria-pressed',h);render()}
+fAll.onclick=()=>filt(false);fTodo.onclick=()=>filt(true);
+const rb=document.getElementById('reset');let armed=false;
+rb.onclick=()=>{if(!armed){armed=true;rb.textContent='Sikker? Klik igen';setTimeout(()=>{armed=false;rb.textContent='Nulstil'},3000);return}
+ armed=false;rb.textContent='Nulstil';done=new Set();render();save()};
+render();
+if(window.claude&&claude.use)claude.use('artifact').then(a=>{if(a){art=a;document.getElementById('saveNote').textContent='Dine afkrydsninger gemmes på siden, så de følger med på alle dine enheder.'}}).catch(()=>{});
+}
+</script>
+</body>
+</html>
